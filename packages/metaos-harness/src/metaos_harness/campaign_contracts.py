@@ -30,6 +30,19 @@ class CleanupEvidence:
 
 
 @dataclass(frozen=True)
+class PreflightEvidence:
+    path: Path
+    deferred: tuple[str, ...] = ()
+    cleanup_confirmed: bool = True
+
+
+class PreflightFailure(Exception):
+    def __init__(self, diagnostic, evidence: PreflightEvidence | None = None):
+        super().__init__('Preflight prerequisites were not satisfied')
+        self.diagnostic, self.evidence = diagnostic, evidence
+
+
+@dataclass(frozen=True)
 class ExecutionError:
     stage: str
     code: str
@@ -59,8 +72,12 @@ class ExecutorAPI(Protocol):
         """Return the ordered allowed task identities; no resource startup."""
         ...
 
-    def preflight(self, output: Path) -> None:
-        """Check runtime prerequisites without creating episode resources."""
+    def preflight(self, output: Path) -> PreflightEvidence | None:
+        """Check prerequisites without episode resources; clean owned probes.
+
+        output is a new private provider-evidence directory. Optional typed
+        evidence reports deferred runtime checks and unconfirmed probe cleanup.
+        """
         ...
 
     def execute(self, attempt: AttemptContext, *, lock_fd: int,

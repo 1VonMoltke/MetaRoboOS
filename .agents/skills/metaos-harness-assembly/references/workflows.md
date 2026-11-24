@@ -41,7 +41,7 @@ Mock 的 SQLite 状态写入也受文件系统延迟影响。定位问题时可�
 
 自定义契约使用 `Host` 或自己的应用入口。当前 `metaos_harness.cli run` 的 Experiment schema 和结果提取是 LIBERO/RoboRSI 专用，不是任意业务图的通用 runner。
 
-事务化 campaign 可用 `metaos_harness.campaign_cli plan/build/verify/run` 或安装后的 `metaos-attempt-campaign`；声明中将已安装的 `metaos.campaign.executor/v1` provider 绑定到 `campaign.transactional`。详见 [attempt 契约与命令](../../../../docs/campaign-attempts.md)。plan/build/verify 不打开 provider；run 支持相同 Bundle/工作区的 `--resume`，先观察旧 attempt 再决定是否启动新任务，清理未确认时阻断下一条。RoboCasa 使用独立安装的 `executor.robocasa_local` 和 [构建流程](../../../../docs/robocasa-campaign.md)；新入口已做 CPU/真实模板/历史原生证据验证，尚未新跑 GPU 仿真。
+事务化 campaign 可用 `metaos_harness.campaign_cli plan/build/verify/preflight/run` 或安装后的 `metaos-attempt-campaign`；声明中将已安装的 `metaos.campaign.executor/v1` provider 绑定到 `campaign.transactional`。详见 [attempt 契约与命令](../../../../docs/campaign-attempts.md)。plan/build/verify 不打开 provider；preflight 在新目录检查前提，不创建 attempt，实际 run 使用另一个新输出目录。run 支持相同 Bundle/工作区的 `--resume`，先观察旧 attempt 再决定是否启动新任务，清理未确认时阻断下一条。RoboCasa 使用独立安装的 `executor.robocasa_local` 和 [构建流程](../../../../docs/robocasa-campaign.md)；新入口已做 CPU/真实模板/历史原生证据验证，尚未新跑 GPU 仿真。
 
 ## C. 原 RoboRSI：单任务 LIBERO
 
@@ -104,6 +104,8 @@ prepare 读取现有感知模型与机器人 cache，不隐式下载；可以用
 `tool_budget` 沿用原角色循环口径，并非严格的工具函数调用总数；一条回复可能包含多个工具调用。统计中分别保留有效任务成功率和覆盖率；以 summary 的原生有效判分为准。基础设施错误不直接计为任务失败。
 
 ## E. 自定义外层资源与工作区
+
+事务化预检按 [检查工作流](../../../../docs/preflight.md) 执行：`preflight --bundle "$CAMPAIGN_BUNDLE" --output "$NEW_CHECK_OUTPUT"`，再用 `diagnose --preflight "$NEW_CHECK_OUTPUT" --output "$NEW_SAFE_JSON"` 安全导出。先核对原生配置、存储、镜像、GPU 和模型各阶段；RoboCasa 模板需有实际先于 OS 的存储/连接 service。自有 SSH 的远端 readiness 为 deferred，由运行时 service 完成。水位通过不预留 GPU/磁盘；预检清理未确认阻止该 campaign 继续，不放宽门槛或改旧报告。
 
 按 [存储工作流](../../../../docs/storage-admission.md) 用 `metaos_storage attach` 派生新 Bundle，使守卫成为所有 service/system/application 的依赖。配置 Docker daemon 与 OS 一致；探测目录须与 DockerRootDir 同文件系统，不能拿输出盘代替。validate/resource/attach 离线，probe 会创建并移除唯一 4 KiB 文件。容量/inode、慢 I/O 和产物限额分别看 run/storage 的 sample/decision/first_error；强杀或未知探测进程不算确认清理。composer 的辅助日志有默认 8 MiB 上限，核对 run.json.logs 的丢失状态；不靠截断 trace/评分恢复。结束后的 archive 只读复制到新外部路径，不自动释放源盘，也不代替安全诊断导出。
 

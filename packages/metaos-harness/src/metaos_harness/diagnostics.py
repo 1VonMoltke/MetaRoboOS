@@ -101,7 +101,10 @@ def export_campaign(root, output):
                 "resource_observations": "historical_not_live", "attempts": attempts,
                 "timeline": timeline, "timeline_clock": "ledger_recorded_wall_time_ns",
                 "preflight_chain_head": preflights[-1]["sha256"] if preflights else None,
-                "preflight_errors": [project_error(row["error"]) for row in preflights]}
+                "preflight_errors": [project_error(row["error"]) for row in preflights if row['error'] is not None],
+                'preflight_checks': [{'status': r.get('status', 'preflight_failed'),
+                    'cleanup_confirmed': r.get('cleanup_confirmed'),
+                    'evidence_sha256': (r.get('evidence') or {}).get('sha256')} for r in preflights]}
         finally:
             ledger.close()
     report["fingerprint"] = digest(report)

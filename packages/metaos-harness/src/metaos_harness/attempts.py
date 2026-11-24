@@ -386,12 +386,25 @@ class AttemptLedger:
         return self.get(attempt_id)
 
     def record_preflight_error(self, diagnostic):
-        value = project_error(diagnostic)
-        value["correlation"].update(run_id=self.run_id, revision=self.revision)
+        return self._record_preflight(diagnostic)
+
+    def record_preflight_result(self, report, evidence):
+        from .preflight import verify_evidence
+        retained = verify_evidence(self.root, evidence)
+        if retained != report or report['revision'] != self.revision:
+            raise ValueError('Preflight report differs from this run')
+        return self._record_preflight(report['error'], evidence=evidence,
+            status=report['status'], cleanup_confirmed=report['cleanup_confirmed'])
+
+    def _record_preflight(self, diagnostic, **fields):
+        value = project_error(diagnostic) if diagnostic is not None else None
+        if value is not None:
+            value['correlation'].update(run_id=self.run_id, revision=self.revision)
         with self.transaction():
             previous = self._preflight_records()
             record = {"sequence": len(previous), "previous": previous[-1]["sha256"] if previous else None,
-                "time_ns": time.time_ns(), "error": value}
+                "time_ns": time.time_ns(), "error": value,
+                'correlation': {'run_id': self.run_id, 'revision': self.revision}, **fields}
             record["sha256"] = digest(record)
             self.db.execute("INSERT INTO metadata VALUES (?,?)",
                 ("preflight_error:" + str(len(previous)), canonical(record)))
@@ -401,16 +414,23 @@ class AttemptLedger:
             "SELECT value FROM metadata WHERE key LIKE 'preflight_error:%' ORDER BY rowid")]
         previous = None
         for sequence, record in enumerate(records):
+            correlation = (record.get('error') or {}).get('correlation', record.get('correlation', {}))
             if (record["sequence"] != sequence or record["previous"] != previous
                     or digest({k: v for k, v in record.items() if k != "sha256"}) != record["sha256"]
-                    or record["error"]["correlation"].get("run_id") != self.run_id
-                    or record["error"]["correlation"].get("revision") != self.revision):
+                    or correlation.get("run_id") != self.run_id
+                    or correlation.get("revision") != self.revision):
                 raise ValueError("Preflight error history is inconsistent")
+            if record.get('evidence'):
+                from .preflight import verify_evidence
+                report = verify_evidence(self.root, record['evidence'])
+                if (report['revision'] != self.revision or report['status'] != record.get('status')
+                        or report['cleanup_confirmed'] != record.get('cleanup_confirmed')):
+                    raise ValueError('Preflight result evidence is inconsistent')
             previous = record["sha256"]
         return records
 
     def preflight_errors(self):
-        return [record["error"] for record in self._preflight_records()]
+        return [record["error"] for record in self._preflight_records() if record['error'] is not None]
 
     def record_cleanup(self, attempt_id, *, confirmed, evidence_path=None):
         if type(confirmed) is not bool:
@@ -446,6 +466,9 @@ class AttemptLedger:
             "cleanup_unconfirmed": [a["id"] for a in attempts if a["cleanup"] != "confirmed"],
             "unfinished": [a["id"] for a in unresolved], "attempts": attempts,
             "preflight_errors": self.preflight_errors()}
+        report['preflight_checks'] = [{'status': r.get('status', 'preflight_failed'),
+            'cleanup_confirmed': r.get('cleanup_confirmed'),
+            'evidence_sha256': (r.get('evidence') or {}).get('sha256')} for r in self._preflight_records()]
         if status is not None:
             report["status"] = status
         _atomic(self.root / "summary.json", report)

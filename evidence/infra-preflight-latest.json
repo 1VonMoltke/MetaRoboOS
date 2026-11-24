@@ -1,0 +1,37 @@
+{
+  "created_at": "2026-11-24T12:27:59.140445+00:00",
+  "status": "passed",
+  "scope": "P2 unified standalone/run preflight, owned bounded resource probes, safe diagnostics and Skills workflow",
+  "total_passed": 211,
+  "gpu_evaluation": false,
+  "artifacts": {
+    "summary": "/data2/xzx/MetaRoboOS/infra-preflight-20261124/validation-summary.json",
+    "source_verification": "/data2/xzx/MetaRoboOS/infra-preflight-20261124/source-verification.json",
+    "template_qualification": "/data2/xzx/MetaRoboOS/infra-preflight-20261124/template-qualification.json",
+    "cpu_qualification": "/data2/xzx/MetaRoboOS/infra-preflight-20261124/cpu-qualification.json",
+    "owned_processes": "/data2/xzx/MetaRoboOS/infra-preflight-20261124/owned-processes.json",
+    "storage_scenarios": "/data2/xzx/MetaRoboOS/infra-preflight-20261124/storage-scenarios.json",
+    "build_script": "/data2/xzx/MetaRoboOS/infra-preflight-20261124/build.py",
+    "test_script": "/data2/xzx/MetaRoboOS/infra-preflight-20261124/qualify.py",
+    "template_script": "/data2/xzx/MetaRoboOS/infra-preflight-20261124/qualify_template.py",
+    "cpu_script": "/data2/xzx/MetaRoboOS/infra-preflight-20261124/qualify_cpu.py",
+    "verification_script": "/data2/xzx/MetaRoboOS/infra-preflight-20261124/verify.py",
+    "contract": "/data2/xzx/MetaRoboOS/infra-preflight-20261124/preflight-contract.md",
+    "fixture_development_failure": "/data2/xzx/MetaRoboOS/infra-preflight-20261124/preflight-fixture-development.log"
+  },
+  "sha256": {
+    "summary": "79162fb0f7368a5fdafe59790f322b095f25732d17b50769406f3ea4c44ed41d",
+    "source_verification": "2bc3473e03bc3158562d2a5dfb4b04c4b9f26ad284289c26ce9ce3fd52f096da",
+    "template_qualification": "0e6dc73ecf3138bf5245639ed87a91f978b801b6480761363f07970181830ddf",
+    "cpu_qualification": "45f18f44588123b013633547dbb1922dee9ac34e25bcf12ba8050ce136949f7f",
+    "owned_processes": "0aa996cc17564e16f3079866d846c4c80e66550ce977536e5c489fbe67f1bb67",
+    "storage_scenarios": "0faafee6a93e2424394cb805053f7de27db2f7b0ca9e57edc12a1b8fe7bcc1a8",
+    "build_script": "1148da97a251f6b4c37c73976b72acfb52fce9c3703c328b4b83f2a6bebef47e",
+    "test_script": "89335230418334c66364cee8fe192ae0f2101bd920dc4bac1a130ef67609a293",
+    "template_script": "4b02cd4b6bc320cc0533263183d18c414bd16bd5d1e6dca137e24e6b6d870431",
+    "cpu_script": "1f16c6953cf69484af60e70b57a99f9e1fa8cbd9e00f528eae40a6e1646dd23e",
+    "verification_script": "0fe9084ff26c04906503ba084d87f876fbbe802e674b24445383a8f82dda11e4",
+    "contract": "bb8ff42fa2c8ea7a87ea994f5187cdc02693877c25631531b00f029e963d5d14",
+    "fixture_development_failure": "f1927a8edda57310a924a6457437e0169d64e7f7738a574a2605b8ec48a611fa"
+  }
+}

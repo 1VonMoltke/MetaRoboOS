@@ -46,6 +46,8 @@ ledger 独占文件锁贯穿调度生命周期；executor 应通过 `pass_fds=(l
 
 `AttemptContext` 带不可变 run/revision/attempt/case 身份、ordinal、任务、attempt 目录、phase 和已记录资源。修改其任务副本不会改变 ledger。`execute` 必须在返回/抛出中断前完成其拥有资源的有界清理；强杀不能冒充清理成功。新资源只能写入自己 attempt 目录，不能使用父运行的可变 summary 作为评分来源。
 
+统一 CLI 的 `preflight --bundle ... --output ...` 使用新目录检查前提，保留报告但不创建 ledger/attempt。executor 可返回 `PreflightEvidence` 或抛出 `PreflightFailure`，文件位于传入的 provider 目录；探针继承当前运行锁并在返回前清理。run 复用检查并将成功/失败报告哈希及清理状态存入事务链；预检清理未确认时阻止后续启动。独立预检可用 `diagnose --preflight ... --output ...` 安全导出，详见 [预检契约](preflight.md)。
+
 两方法返回 `AttemptObservation`，分别携带：
 
 - `ScoreEvidence(success, path)`：已核验的原生评分；校验 task/seed、原始分数、trace、媒体及 benchmark 规则是 executor 的责任。

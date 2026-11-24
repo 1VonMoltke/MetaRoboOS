@@ -13,7 +13,7 @@
 | P1-2 | 声明式模型连接资源 | 核心实现、真实 OpenSSH/CPU 装配和实际 RoboCasa 模板派生验证完成 | [连接契约](model-connection.md)、[验收索引](../evidence/infra-connection-latest.json)；135 项回归、50 个进程身份确认退出、启动前 gate/清理审计；未新跑 GPU 仿真 |
 | P1-3 | 存储准入与指标 | 核心实现、CPU/真实 Docker/模板派生验证完成；实际测评数据盘低于水位，拒绝准入 | [存储契约](storage-admission.md)、[验收索引](../evidence/infra-storage-latest.json)；176 项回归、独立探测、双水位、限量日志和闭环产物归档；未新跑 GPU 仿真 |
 | P1-4 | 冻结实验政策 | v2 清单、原生配置投影及离线分段报告已完成核心验证；未新跑 GPU 仿真 | [政策契约](experiment-policy.md)、[验收索引](../evidence/infra-policy-latest.json)；192 项回归、两个真实 CPU campaign、原生模板/配置校验、不同政策生成新 revision |
-| P2 | 预检、诊断导出、Skills | 已有离线安全导出及诊断契约指导；完整预检与资源探针待完善 | 可复用 CLI、安全诊断包、运行身份与证据索引、开发指导 |
+| P2 | 预检、诊断导出、Skills | 通用入口、RoboCasa 探针、独立安全导出及现有 Skills 工作流已完成核心验证 | [预检契约](preflight.md)、[验收索引](../evidence/infra-preflight-latest.json)；211 项回归、真实模板资源检查与两个 CPU campaign；未新跑 GPU episode |
 
 ## 开发与证据规则
 
@@ -76,6 +76,18 @@ RoboCasa 构建辅助入口在原生解释器加载继承后的 AgentConfig，�
 
 11 组共 192 项最终回归通过，无跳过。两个额外独立 CPU campaign 经真实 composer→Manager/Worker 完成 normal/cancel/expire 动作与清理，resume 未重放；仅调整 infra 重试上限即生成不同 revision，报告分开列示。实际 RoboCasa 模板在新 OS 环境完成 build/verify、原生配置解析、政策不一致拒绝及离线任务派生；缺凭据运行均为零 attempt，两个政策的快照和分段报告核验通过，没有 GPU 或远程推理。两发行包源码/wheel/wheelhouse/安装内容一致，前序阶段证据及 wheel 保持不变；本次记录进程身份均确认退出，数量见索引。首次回归后增加任务表与冻结采样一致性检查，最终完整回归及模板派生重新执行，先前记录另存。
 
-## 下一阶段：P2
+## 已交付：P2
 
-完善统一预检、资源探针与 Skills 工作流。CPU 和历史证据核验仍不能替代新事务化 RoboCasa executor 的实际 GPU episode；历史 Docker 数据盘低于存储准入水位，保留该条件，不降低政策或自动删除历史产物。
+通用 `preflight --bundle ... --output ...` 创建独立新目录，不分配 ledger/attempt；run 在恢复已有结果后复用同一检查。provider 以 PreflightEvidence/PreflightFailure 返回报告、deferred 和探针清理状态，通用层快照全部文件，成功/失败证据均进入事务链。预检清理未确认阻断该 campaign 的后续检查与 episode；普通状态查询不能改写未知或强杀的清理结论。snapshot 另绑定实际工作区，防止跨运行借用检查证据。
+
+RoboCasa 预检核对真实 OS 生命周期接口与原生配置、凭据存在、已依赖的双盘存储 service、同一 Docker daemon 固定镜像/nvidia runtime、明确 GPU 索引与容量，以及共享模型 GET health/models。旧模板缺少存储/连接声明或 OS 依赖会拒绝，不能冒充全项已通过。自有 SSH 仅核对本地 key 权限和端口，远端 readiness 明确 deferred，由运行期 service 在 OS 前验证。查询有单次预算、64 KiB 输出上限及进程身份记录，不保存 argv/凭据/原始响应；已确认自有的同 session 子进程有界清理，未知成员不接管。查询及存储采样继承当前锁，调度器崩溃后仍存活的探针能阻止并发恢复或导出。
+
+`diagnose --preflight` 不打开 provider、不联系资源，验证锁/envelope/全部 provider 文件哈希后只导出阶段、结构化错误、deferred 和证据哈希，不复制路径或原始报告。campaign 原有 diagnose 同步支持成功/失败预检记录。组装 Skill 入口与工作流、provider 指南及架构地图已同步；Skill 校验和本地 Markdown 引用核对通过，未创建重复操作手册或修改无关扩展。
+
+12 组共 211 项最终回归通过，无跳过；包括真实调度器退出后的 probe 持锁、超时/强杀/输出超限、已拥有子进程清理、落盘异常后的物理停止、证据变更拒绝、SSH 静态 deferred 和真实本地 HTTP/存储采样。两个额外 CPU campaign 完成独立预检→真实 composer/Manager/Worker 的 normal/cancel/expire 动作→清理→不重放 resume，以及脱敏导出。三个发行包的源码/wheel/wheelhouse/安装字节一致，前序阶段证据及 wheel 保持不变；本次记录的进程身份均确认退出，数量见索引。首次整组检查因 fixture 父目录未创建失败，修正并保留日志，没有降低生产检查门槛。
+
+真实 RoboCasa 模板在新 OS 环境派生存储/连接依赖并构建新 campaign，独立预检与 run 均保留零 attempt 拒绝证据，安全导出通过。原生政策、固定镜像和 nvidia runtime 通过；当次输出盘约 49.78 GiB、Docker 数据盘约 1.45 GiB，数据盘低于 8 GiB 门槛；GPU 0 空闲 1972 MiB、利用率 100%，低于默认 4096 MiB 门槛。凭据未传入，未联系远端模型，没有启动 SSH、拉取镜像、分配 GPU 或执行仿真。伪造原生工具纠错次数仍会拒绝，原模板与历史环境未修改。
+
+## 剩余运行验收
+
+P0/P1/P2 的上述核心实现和 CPU/只读资源检查已提交分阶段证据；新事务化 RoboCasa executor 的真实 GPU episode 仍未通过验收，不能用历史产物或 CPU fixture 替代。需先明确解决 Docker 数据盘容量、选定可用 GPU，并提供模型连接条件，再以新环境/Bundle 执行一条端到端并核对评分、trace 和独立清理。当前不降低水位、不抢占其他 GPU 作业、不自动删除历史产物，也不把未执行项标为完成。

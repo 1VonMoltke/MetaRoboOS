@@ -25,9 +25,10 @@ class ProbeCancelled(Exception):
 
 
 class Guard:
-    def __init__(self,config,root,workspace,*,stopping=None):
+    def __init__(self,config,root,workspace,*,stopping=None,pass_fds=()):
         self.config,self.root,self.workspace = validate(config),Path(root).absolute(),Path(workspace).absolute()
         self.stopping = stopping or threading.Event()
+        self.pass_fds = tuple(pass_fds)
         self.lock = threading.RLock()
         self.child,self.active = None,None
         self.rows,self.generations,self.reaped = [],0,0
@@ -88,7 +89,8 @@ class Guard:
         self.save()
         env = {k:os.environ[k] for k in ('PATH','HOME','LANG','LC_ALL','LD_LIBRARY_PATH') if k in os.environ}
         try:
-            self.child = subprocess.Popen(argv,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,env=env)
+            self.child = subprocess.Popen(argv,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
+                env=env,pass_fds=self.pass_fds)
         except OSError:
             row.update(state='not_launched',stop_confirmed=True)
             self.rows.append(row)

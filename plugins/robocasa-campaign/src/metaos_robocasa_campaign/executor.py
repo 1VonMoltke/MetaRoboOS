@@ -16,14 +16,14 @@ from metaos_harness.campaign_contracts import (AttemptObservation, CleanupEviden
 from metaos_harness.graph import Descriptor, Provider, canonical, digest
 from metaos_runtime.process import process_identity
 from metaos_diagnostics import CONTEXT_ENV, error as diagnostic_error, from_exception, project_error
-from metaos_contracts import SystemError
 
 from .audit import audit_score
 from .evidence import durable, read, retained, sha, snapshot
 from .panel import load as load_panel
 from .resources import observe, process
 from .diagnostics import failure
-from .policy import collect as collect_policy, identify_agent
+from .policy import collect as collect_policy
+from .preflight import check_resources, DEFAULTS as PREFLIGHT_DEFAULTS
 
 
 CONFIG_SCHEMA = {"type": "object", "additionalProperties": False,
@@ -31,6 +31,10 @@ CONFIG_SCHEMA = {"type": "object", "additionalProperties": False,
         **{k: {"type": "string", "minLength": 1} for k in ("template_bundle", "composer", "panel")},
         "agent_config_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
         "agent_policy": {"type": "object"},
+        'preflight': {'type': 'object', 'additionalProperties': False, 'properties': {
+            'query_timeout_s': {'type': 'number', 'minimum': .1, 'maximum': 120},
+            'min_gpu_free_mib': {'type': 'integer', 'minimum': 1, 'maximum': 1048576},
+            'nvidia_smi': {'type': 'string', 'pattern': '^/'}}},
         "timeout_s": {"type": "integer", "minimum": 1, "maximum": 86400}}}
 
 
@@ -105,8 +109,13 @@ def inputs(config):
         connections[alias] = {"config_fingerprint": digest(declaration),
             "model": declaration["model"], "endpoint": declaration["endpoint"]}
     experiment = collect_policy(config, bundle, context_alias, revision, checksums)
+    preflight_policy = {**PREFLIGHT_DEFAULTS, **config.get('preflight', {})}
+    gpu_binary = Path(preflight_policy['nvidia_smi'])
+    if gpu_binary.is_file():
+        paths.append(gpu_binary)
     return {"bundle_fingerprint": bundle["fingerprint"], "inputs": {str(p): sha(p) for p in paths},
         "experiment": experiment,
+        'preflight_policy': preflight_policy,
         "agent_config_sha256": config["agent_config_sha256"], "cases": cases,
         "device": device, "context_alias": context_alias, "icl_revision": revision, "connections": connections,
         "icl_checksums_sha256": checksums, "icl_case_map": index["case_map"], "policy": {
@@ -164,22 +173,7 @@ class LocalExecutor:
     def preflight(self, output):
         local = self._local()
         bundle = local["verify"](Path(self.config["template_bundle"]))
-        if not os.environ.get("OPENAI_API_KEY"):
-            raise SystemError("model_credentials_missing", "Required model credential is absent", 503,
-                diagnostic=diagnostic_error("preflight.credentials", "model_credentials_missing"))
-        node = bundle["components"][bundle["system"]]
-        checked = subprocess.run([node["paths"]["python"]["path"], "-I", "-B", "-m", "metaos_runtime", "manage", "--help"],
-            env=local["environment"](), capture_output=True, text=True, timeout=30)
-        if checked.returncode or any(flag not in checked.stdout for flag in (
-                "--worker-cleanup-timeout", "--native-cleanup-timeout")):
-            raise ValueError("Prepare a new OS environment with lifecycle budgets")
-        app = bundle["components"][bundle["application"]]
-        source = bundle["components"][self.expected["context_alias"]]["paths"]["source"]["path"]
-        loaded = identify_agent(app['paths']['python']['path'], Path(source) / 'agent.json', local['environment']())
-        if (loaded != self.expected['experiment']['agent'] or any(
-                loaded['model']['id'] != c["model"] or loaded['model']['endpoint'] != c["endpoint"]
-                for c in self.expected["connections"].values())):
-            raise ValueError("Native Agent configuration identity differs")
+        return check_resources(self, local, bundle, output)
 
     @staticmethod
     def _owner(attempt):
@@ -376,4 +370,5 @@ class ExecutorProvider(Provider):
 def provider():
     return ExecutorProvider(Descriptor("executor.robocasa_local", "0.1.0", "metaos.campaign.executor/v1",
         config_schema=CONFIG_SCHEMA, semantics={"benchmark": "robocasa365", "protocol": "robocasa-harness-vla-v1"},
-        implementation_distributions=("metaos-harness", "metaos-runtime", "metaos-contracts", "metaos-diagnostics")), LocalExecutor)
+        implementation_distributions=("metaos-harness", "metaos-runtime", "metaos-contracts", "metaos-diagnostics",
+            'metaos-storage', 'metaos-model-connection')), LocalExecutor)

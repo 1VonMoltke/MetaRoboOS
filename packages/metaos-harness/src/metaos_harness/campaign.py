@@ -8,7 +8,6 @@ import json
 from pathlib import Path
 import random
 import re
-from metaos_diagnostics import from_exception
 
 from .attempts import AttemptLedger
 from .campaign_contracts import (AttemptContext, AttemptObservation, CampaignAPI, CleanupEvidence,
@@ -181,15 +180,13 @@ class Campaign:
             if all(any(a["case_id"] == c["case_id"] and a["score"] is not None
                        for a in ledger.attempts()) for c in ledger.cases()):
                 return ledger.summary(status="completed")
-            try:
-                self.executor.preflight(output)
-            except (KeyboardInterrupt, SystemExit) as exc:
-                ledger.record_preflight_error(from_exception(exc, stage="preflight", code="interrupted", category="cancelled"))
-                return ledger.summary(status="cancelled")
-            except Exception as exc:
-                # Do not store possibly credential-bearing exception messages.
-                ledger.record_preflight_error(from_exception(exc, stage="preflight", code="preflight_failed"))
-                return ledger.summary(status="preflight_failed")
+            if any(r.get('cleanup_confirmed') is False for r in ledger._preflight_records()):
+                return ledger.summary(status='blocked')
+            from .preflight import perform
+            checked, evidence = perform(self.executor, output, manifest, self._assert_inputs, lock_fd=ledger.lock_fd)
+            ledger.record_preflight_result(checked, evidence)
+            if checked['status'] != 'preflight_passed':
+                return ledger.summary(status=checked['status'])
             for case in ledger.cases():
                 while True:
                     attempts = [a for a in ledger.attempts() if a["case_id"] == case["case_id"]]
@@ -208,6 +205,21 @@ class Campaign:
                     if ledger.get(attempt["id"])["phase"] != "finished":
                         return ledger.summary(status="blocked")
             return ledger.summary(status="completed")
+
+    def preflight(self):
+        import fcntl
+        from .preflight import perform
+        manifest = self.manifest()
+        output = Path(self.runtime['run_dir']).absolute()
+        if any(p.is_symlink() for p in (output, *output.parents)):
+            raise ValueError('Use a new ordinary preflight output directory')
+        output.mkdir(parents=True, exist_ok=False, mode=0o700)
+        with (output / 'preflight.lock').open('x+b') as lock:
+            import os
+            os.chmod(output / 'preflight.lock', 0o600)
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            result, evidence = perform(self.executor, output, manifest, self._assert_inputs, lock_fd=lock.fileno())
+        return {**result, 'output': str(output), 'evidence': evidence}
 
 
 def campaign():

@@ -18,7 +18,9 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
     diagnostic = sub.add_parser("diagnose", help="Export safe, verified offline campaign evidence; no providers opened")
-    diagnostic.add_argument("--campaign", type=Path, required=True)
+    source = diagnostic.add_mutually_exclusive_group(required=True)
+    source.add_argument('--campaign', type=Path)
+    source.add_argument('--preflight', type=Path)
     diagnostic.add_argument("--output", type=Path, required=True)
     manifest = sub.add_parser('manifest', help='Export a verified local experiment manifest; no providers opened')
     manifest.add_argument('--campaign', type=Path, required=True)
@@ -31,11 +33,12 @@ def main(argv=None):
         child.add_argument("--spec", type=Path, required=True)
         if command == "build":
             child.add_argument("--output", type=Path, required=True)
-    for command in ("verify", "run"):
+    for command in ("verify", "preflight", "run"):
         child = sub.add_parser(command)
         child.add_argument("--bundle", type=Path, required=True)
-        if command == "run":
+        if command in {'run', 'preflight'}:
             child.add_argument("--output", type=Path, required=True)
+        if command == 'run':
             child.add_argument("--resume", action="store_true")
     args = parser.parse_args(argv)
     if args.command in {'manifest', 'report'}:
@@ -43,8 +46,12 @@ def main(argv=None):
         result = (export_manifest(args.campaign, args.output) if args.command == 'manifest'
             else revision_report(args.campaign, args.output))
     elif args.command == "diagnose":
-        from .diagnostics import export_campaign
-        result = export_campaign(args.campaign, args.output)
+        if args.preflight is not None:
+            from .preflight import export_preflight
+            result = export_preflight(args.preflight, args.output)
+        else:
+            from .diagnostics import export_campaign
+            result = export_campaign(args.campaign, args.output)
     elif args.command in {"plan", "build"}:
         resolved = resolve(read(args.spec))
         _campaign_graph(resolved)
@@ -67,12 +74,13 @@ def main(argv=None):
                     from .campaign import CampaignAPI
                     if not isinstance(campaign, CampaignAPI):
                         raise TypeError("Entrypoint does not implement metaos.campaign/v1")
-                    result = campaign.run(resume=args.resume)
+                    result = campaign.preflight() if args.command == 'preflight' else campaign.run(resume=args.resume)
             finally:
                 for sig, callback in previous.items():
                     signal.signal(sig, callback)
     print(json.dumps(result, ensure_ascii=False, indent=2))
-    return 0 if args.command != "run" or result["status"] == "completed" else 130 if result["status"] == "cancelled" else 2
+    return (0 if args.command not in {'run', 'preflight'} or result['status'] in {'completed', 'preflight_passed'}
+        else 130 if result['status'] == 'cancelled' else 2)
 
 
 if __name__ == "__main__":

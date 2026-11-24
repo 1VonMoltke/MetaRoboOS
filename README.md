@@ -185,6 +185,7 @@ work/              本机生成的环境、Bundle 与实验结果（Git 忽略�
 | 事务化批量运行 | [campaign/attempt](docs/campaign-attempts.md) · [RoboCasa executor](docs/robocasa-campaign.md) |
 | 模型 API 与 SSH 连接 | [声明式连接、启动前检查与有界恢复](docs/model-connection.md) |
 | 存储与日志 | [双盘准入、运行水位、有界日志与本地产物归档](docs/storage-admission.md) |
+| 启动前检查 | [统一预检、资源探针与安全导出](docs/preflight.md) |
 | 实验身份与对照 | [冻结政策、不可变 revision 与分段报告](docs/experiment-policy.md) |
 | 故障诊断与改进 | [首错与安全导出](docs/diagnostic-evidence.md) · [控制通信与故障注入](docs/control-latency.md) · [基础设施改进进度](docs/infra-improvement-progress.md) |
 | 长期架构设计 | [MetaOS](MetaOS.md) · [Harness 设计](docs/harness-architecture.md) |

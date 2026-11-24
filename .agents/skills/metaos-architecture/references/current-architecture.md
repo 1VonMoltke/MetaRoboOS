@@ -60,6 +60,8 @@ DeviceAPI -> 原生仿真、技能执行进程 -> 原生评分与媒体
 
 ## 按问题继续阅读
 
+- 运行前条件：[统一预检](../../../../docs/preflight.md)、[通用入口](../../../../packages/metaos-harness/src/metaos_harness/preflight.py)、[RoboCasa 探针](../../../../plugins/robocasa-campaign/src/metaos_robocasa_campaign/preflight.py)。preflight 打开 provider 做显式检查，plan/build/verify 仍离线；不分配 episode 或预留资源，deferred 不等于实际模型已连通。
+
 - 实验身份与异构分段：[冻结政策](../../../../docs/experiment-policy.md)、[实现](../../../../packages/metaos-harness/src/metaos_harness/experiments.py)。新事务化 campaign 保存 v2 manifest/experiment.json，标准 CLI 固定 Harness 包锁；RoboCasa 收集原生配置投影。不同 revision 单独报告，不代表远端权重或统计等价已证明。
 
 - 控制通信与慢遥测：[时限、观察状态与指标](../../../../docs/control-latency.md)。Manager 的 heartbeat/health 观察、Worker 租约与实际设备状态分别判断；辅助 events 日志不授权恢复动作，权威命令/epoch 仍同步提交。

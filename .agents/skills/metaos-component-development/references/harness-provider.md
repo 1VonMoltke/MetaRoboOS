@@ -2,6 +2,8 @@
 
 事务化 executor 返回 `ExecutionError` 时可附 `diagnostic`、自有 attempt 内的 `evidence_path`；分类、exception 和 run/attempt 关联必须一致，首错与 cleanup_errors 分开。公共投影来自无 SDK 依赖的 `metaos-diagnostics`；不要放异常正文/模型请求/凭据。见 [诊断契约](../../../../docs/diagnostic-evidence.md)。
 
+`preflight(output)` 接收新 provider 证据目录，可返回 `PreflightEvidence`，或抛出携带该证据的 `PreflightFailure`；固定运行前条件与明确 deferred 项，不启动 episode。自有探针继承 `metaos_harness.preflight.inherited_lock()`，取消前清理；强杀/未知身份不算确认释放。通用入口对文件做快照并入事务链，详见 [预检契约](../../../../docs/preflight.md)。
+
 ## 接口与约束
 
 依据 [graph.py](../../../../packages/metaos-harness/src/metaos_harness/graph.py) 和 [现有 providers](../../../../plugins/roborsi-components/src/metaos_roborsi/providers.py)：

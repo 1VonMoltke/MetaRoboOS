@@ -7,7 +7,7 @@ name = "metaos-robocasa-campaign"
 version = "0.1.0"
 requires-python = ">=3.11,<3.13"
 description = "Transactional RoboCasa Target50 campaigns over composed local episodes"
-dependencies = ["metaos-harness==0.1.0", "metaos-runtime>=0.2,<0.3"]
+dependencies = ["metaos-harness==0.1.0", "metaos-runtime>=0.2,<0.3", "metaos-storage==0.1.0", "metaos-model-connection==0.1.0"]
 
 [project.scripts]
 metaos-robocasa-campaign = "metaos_robocasa_campaign.cli:main"

@@ -31,6 +31,7 @@ def main(argv=None):
     parser.add_argument("--count", type=selected_count, default="all", help="Positive count or all, in explicit panel order")
     parser.add_argument("--infra-retries", type=int, default=0)
     parser.add_argument("--timeout", type=int, default=14400)
+    parser.add_argument('--preflight-policy', type=Path, help='Public resource-probe policy JSON, frozen into executor config')
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
     # Configuration loading is read-only: it validates and hashes the sealed
@@ -47,6 +48,8 @@ def main(argv=None):
             "agent_policy": loaded, "timeout_s": args.timeout}},
         "campaign": {"component": "campaign.transactional", "bindings": {"executor": "executor"},
             "config": {"count": args.count, "infra_retries": args.infra_retries}}}}
+    if args.preflight_policy is not None:
+        spec['components']['executor']['config']['preflight'] = json.loads(args.preflight_policy.read_text())
     if args.count != "all" and args.count > len(inputs(spec["components"]["executor"]["config"])["cases"]):
         raise ValueError("Requested count exceeds the explicit task panel")
     with tempfile.TemporaryDirectory(prefix="robocasa-campaign-") as temporary:

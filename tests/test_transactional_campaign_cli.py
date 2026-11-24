@@ -74,6 +74,18 @@ class CampaignCLITests(unittest.TestCase):
         report = self.cli("run", "--bundle", self.bundle, "--output", self.output, expected=2)
         self.assertEqual((report["status"], report["scored"], len(report["attempts"])), ("blocked", 1, 1))
 
+    def test_cli_preflight_and_safe_export_never_allocate_an_episode(self):
+        self.build(tasks=1)
+        result = self.cli('preflight', '--bundle', self.bundle, '--output', self.output)
+        self.assertEqual(result['status'], 'preflight_passed')
+        self.assertFalse((self.output / 'attempts.sqlite3').exists())
+        self.assertFalse((self.output / 'attempts').exists())
+        self.sentinel.unlink()
+        target = self.root / 'safe-preflight.json'
+        self.cli('diagnose', '--preflight', self.output, '--output', target)
+        self.assertFalse(self.sentinel.exists())
+        self.assertEqual(json.loads(target.read_text())['reports'][0]['status'], 'preflight_passed')
+
     def test_cli_offline_manifest_and_revision_report_do_not_reopen_provider(self):
         self.build(mode='failure', tasks=1)
         self.cli('run', '--bundle', self.bundle, '--output', self.output)

@@ -12,7 +12,7 @@ description: 在 MetaRoboOS 中选择和绑定已有组件、生成工作区、�
 1. 明确目标链路、任务/seed/预算、模型接口、环境资产、解释器和资源。原 RoboRSI 三角色与 SenseNova 单 Agent 使用不同 prepare 脚本；从 [架构地图](../metaos-architecture/references/current-architecture.md) 确认。
 2. 核查目标环境中的组件发现结果和配置 Schema，再编写显式端口绑定。新接口未实现时先按 [组件开发](../metaos-component-development/SKILL.md) 完成适配。
 3. 建立新工作区；先 plan，再构建业务图与外层 Bundle，最后 verify。build/run 不隐式安装缺失依赖。更改模型、组件、任务白名单或预算后重建受影响的锁。
-4. 对需要执行的任务，使用独立输出目录启动。使用的 GPU、端口和服务须与已有运行相容；仅关闭本次拥有的进程，保留共享服务。凭据通过资源 `env` 名单传递，不进入声明和锁。
+4. 对事务化 campaign，按 [预检与资源证据](../../../docs/preflight.md) 在新目录运行 `preflight`，核对 failed/deferred 和探针清理，再用另一个新目录执行；预检不会预留资源。使用的 GPU、端口和服务须与已有运行相容；仅关闭本次拥有的进程，保留共享服务。凭据通过资源 `env` 名单传递，不进入声明和锁。
 5. 按用户需要报告构建完成、后台作业提交、实际执行或最终判分，分别提供相应证据。
 
 ## 判断完成的依据
@@ -33,3 +33,4 @@ description: 在 MetaRoboOS 中选择和绑定已有组件、生成工作区、�
 | 大型环境校验耗时 | 查看构建进程与日志；先区分磁盘扫描和模型请求，不重复启动同一作业 |
 | 模型 400/401/无 tool_calls | 检查实际端点、鉴权、图像 MIME、tools/parser 与输出预算；单独做最小兼容性检查 |
 | 任务中断或清理未确认 | 保留证据，检查本次资源归属；按具体执行器的恢复规则处理，不自动重放未知动作 |
+| 预检失败或探针未确认退出 | 看 preflight envelope/provider 阶段；用 `diagnose --preflight` 离线安全导出，不把 checking/deferred 当作已就绪，不改旧证据解除阻断 |
