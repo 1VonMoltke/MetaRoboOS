@@ -1,0 +1,15 @@
+[build-system]
+requires = ["setuptools>=67", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "metaos-campaign-test-fixture"
+version = "0.1.0"
+requires-python = ">=3.11,<3.13"
+dependencies = ["metaos-harness==0.1.0"]
+
+[project.entry-points."metaos.harness.components"]
+"executor.campaign_test_fixture" = "metaos_campaign_test_fixture:provider"
+
+[tool.setuptools.packages.find]
+where = ["src"]

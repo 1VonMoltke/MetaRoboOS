@@ -311,13 +311,19 @@ class AttemptLedger:
             self._event(attempt_id, "scored", score=score, previous_phase=row["phase"], phase=phase)
         return self.get(attempt_id)
 
-    def record_error(self, attempt_id, *, stage, code, exception=None, cleanup=False):
+    def record_error(self, attempt_id, *, stage, code, exception=None, cleanup=False,
+                     category="infrastructure", retryable=False):
         # Raw exception messages/tracebacks may contain credentials. Adapters
         # keep those in their own protected diagnostics; the ledger stores codes.
-        error = {"stage": stage, "code": code, "exception": exception}
+        identifiers = {"stage": stage, "code": code, "exception": exception}
         if (not stage or not code or any(v is not None and
-                (not isinstance(v, str) or not re.fullmatch(r"[A-Za-z0-9_.:/-]{1,128}", v)) for v in error.values())):
+                (not isinstance(v, str) or not re.fullmatch(r"[A-Za-z0-9_.:/-]{1,128}", v)) for v in identifiers.values())):
             raise ValueError("Expected bounded structured error identifiers")
+        if category not in {"infrastructure", "implementation", "agent", "verification", "cancelled"} or type(retryable) is not bool:
+            raise ValueError("Expected an explicit failure category and retry decision")
+        if retryable and (category != "infrastructure" or cleanup):
+            raise ValueError("Only classified execution infrastructure failures may be retried")
+        error = {**identifiers, "category": category, "retryable": retryable}
         with self.transaction():
             row = self.get(attempt_id)
             if row["phase"] == "finished":
@@ -349,7 +355,9 @@ class AttemptLedger:
             self._event(attempt_id, "cleanup", state=state, evidence=evidence)
         return self.get(attempt_id)
 
-    def summary(self):
+    def summary(self, *, status=None):
+        if status is not None and status not in {"running", "blocked", "completed", "failed", "cancelled", "preflight_failed"}:
+            raise ValueError("Unknown campaign status")
         self.verify_evidence()
         attempts = self.attempts()
         scores = [a for a in attempts if a["score"] is not None]
@@ -360,6 +368,8 @@ class AttemptLedger:
             "unscored_attempts": sum(a["score"] is None for a in attempts),
             "cleanup_unconfirmed": [a["id"] for a in attempts if a["cleanup"] != "confirmed"],
             "unfinished": [a["id"] for a in unresolved], "attempts": attempts}
+        if status is not None:
+            report["status"] = status
         _atomic(self.root / "summary.json", report)
         return report
 

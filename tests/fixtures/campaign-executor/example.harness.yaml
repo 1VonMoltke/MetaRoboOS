@@ -1,0 +1,16 @@
+api: metaos.harness-spec/v1
+name: cpu-campaign-test-fixture
+entrypoint: campaign
+components:
+  executor:
+    component: executor.campaign_test_fixture
+    config:
+      mode: success
+      tasks: 2
+  campaign:
+    component: campaign.transactional
+    bindings:
+      executor: executor
+    config:
+      count: all
+      infra_retries: 0

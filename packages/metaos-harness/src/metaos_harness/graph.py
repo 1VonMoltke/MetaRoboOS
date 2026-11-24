@@ -13,6 +13,8 @@ import sys
 from jsonschema import Draft202012Validator
 from packaging.specifiers import SpecifierSet
 
+from .campaign_contracts import CampaignAPI, ExecutorAPI
+
 
 def canonical(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
@@ -130,6 +132,7 @@ CONTRACT_PROTOCOLS = {"metaos.roborsi." + name + "/v1": api for name, api in {
     "planner": PlannerAPI, "engineer": EngineerAPI, "reviewer": ReviewerAPI, "model": ModelAPI,
     "context": ContextAPI, "skills": SkillsAPI, "tools": ToolsetAPI, "episode": EpisodeAPI,
     "evaluator": EvaluatorAPI, "results": ResultsAPI, "orchestrator": OrchestratorAPI}.items()}
+CONTRACT_PROTOCOLS.update({"metaos.campaign/v1": CampaignAPI, "metaos.campaign.executor/v1": ExecutorAPI})
 
 
 class Provider:

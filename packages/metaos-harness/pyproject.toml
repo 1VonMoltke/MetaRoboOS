@@ -11,6 +11,10 @@ dependencies = ["jsonschema>=4.18", "PyYAML>=6", "packaging>=23"]
 
 [project.scripts]
 metaos-harness = "metaos_harness.cli:main"
+metaos-attempt-campaign = "metaos_harness.campaign_cli:main"
+
+[project.entry-points."metaos.harness.components"]
+"campaign.transactional" = "metaos_harness.campaign:campaign"
 
 [tool.setuptools.packages.find]
 where = ["src"]

@@ -217,6 +217,16 @@ ledger.transition(sys.argv[4],"waiting")
             self.ledger.record_error(attempt["id"], stage="reset", code="Bearer private-secret")
         self.assertNotIn("private-secret", json.dumps(self.ledger.get(attempt["id"])))
 
+    def test_retry_eligibility_must_be_explicitly_classified_as_execution_infra(self):
+        attempt = self.running()
+        for extra in ({"category": "agent", "retryable": True}, {"cleanup": True, "retryable": True},
+                      {"category": "unknown"}, {"retryable": 1}):
+            with self.subTest(extra=extra), self.assertRaises(ValueError):
+                self.ledger.record_error(attempt["id"], stage="reset", code="failure", **extra)
+        self.ledger.record_error(attempt["id"], stage="reset", code="failure", retryable=True)
+        self.resume()
+        self.assertIs(self.ledger.get(attempt["id"])["first_error"]["retryable"], True)
+
     def test_new_campaign_never_overwrites_existing_state(self):
         original = (self.root / "campaign.json").read_bytes()
         with self.assertRaises(FileExistsError):

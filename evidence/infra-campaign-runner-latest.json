@@ -1,0 +1,25 @@
+{
+  "created_at": "2026-11-24T08:26:21.066342+00:00",
+  "status": "passed",
+  "scope": "P0-2 generic runner/provider/CLI with installed CPU fixture and real mock composer; RoboCasa executor pending",
+  "total_passed": 76,
+  "gpu_evaluation": false,
+  "artifacts": {
+    "summary": "/data3/xzx/MetaRoboOS/work/infra-campaign-runner-final-20261124/validation-summary.json",
+    "source_verification": "/data3/xzx/MetaRoboOS/work/infra-campaign-runner-final-20261124/source-verification.json",
+    "cpu_audit": "/data3/xzx/MetaRoboOS/work/infra-campaign-runner-final-20261124/cpu-audit.json",
+    "cpu_run": "/data3/xzx/MetaRoboOS/work/infra-campaign-runner-final-20261124/cpu-campaign-run/attempts/aeb4b08ef3864c9c878ead97ad6530da/run/run.json",
+    "qualification_script": "/data3/xzx/MetaRoboOS/work/infra-campaign-runner-final-20261124/qualify_cpu.py",
+    "verification_script": "/data3/xzx/MetaRoboOS/work/infra-campaign-runner-final-20261124/verify_release.py",
+    "contract": "/data3/xzx/MetaRoboOS/docs/campaign-attempts.md"
+  },
+  "sha256": {
+    "summary": "15cc8819428ad72c373b882391d1b40fcf759fb024cf399bc0cb8335c0967003",
+    "source_verification": "b3d0b925af436076ace314b07404de22b97d3e23701ad91e7241237f3c43813b",
+    "cpu_audit": "ae49b4f32fba309a79ad4ae346efac564200762ba230cba0ce8b5b06df50200c",
+    "cpu_run": "6c2d62ef8e66eae340b108ce96aa9c1f24f49debedccacc6641415f879e2b8d2",
+    "qualification_script": "193d4dcf9e105a8b5b763f42d1d0488e955a96522843bed1f00bcd9ac0e4115a",
+    "verification_script": "dcc0ae31b3d3cb9f6bc2a4fdd16271f9730846bb2d2b80de3dd34247c1aa30f9",
+    "contract": "0f7ae6895386c90cea31f4083f9183e1cd9a83fd7ab073233db8c6f9c2e6ada7"
+  }
+}

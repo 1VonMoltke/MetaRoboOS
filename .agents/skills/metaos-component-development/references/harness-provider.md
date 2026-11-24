@@ -32,6 +32,8 @@ Host 按拓扑创建对象，将显式 bindings 转成对象，并在退出/后�
 
 新能力可定义自己的版本化契约；当前 Host 只对 `CONTRACT_PROTOCOLS` 内的契约做方法存在性检查，检查也不能证明参数/返回语义正确。为自定义契约补充行为检查或明确注册对应 Protocol。
 
+新增 benchmark campaign executor 时，优先实现 [事务化 campaign 契约](../../../../docs/campaign-attempts.md) 的 `metaos.campaign.executor/v1`，绑定已有 `campaign.transactional`，无需重写调度与重试。公共类型在 `metaos_harness.campaign_contracts`；Host 检查其方法集合。executor 的 plan 锁定输入，运行时按 attempt 身份创建独立输出、继承 ledger 锁、及时报告完整资源身份；恢复只观察既有资源，不重放未知动作。原生评分校验和独立清理证明由 executor 负责，不能用应用 exit=0 代替 benchmark 成功。RoboCasa 生产 executor 仍未提供，测试 fixture 不可当作它使用。
+
 ## 可执行最小示例
 
 [assets/harness-plugin](../assets/harness-plugin/pyproject.toml) 是可复制的 CPU 示例，提供 `counter.example` 与消费它的 `report.example`。它演示两个 provider、显式绑定和 Host 运行，不依赖远程 API、仿真或 RoboRSI 原始包，也不自动安装到活动环境。
