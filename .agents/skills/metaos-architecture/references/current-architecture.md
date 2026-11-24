@@ -10,7 +10,7 @@
 | Planner、模型、上下文、工具、结果、编排等业务替换 | `metaos.harness-spec/v1`；`metaos.harness.components` | [Descriptor/Protocol/Provider/Host](../../../../packages/metaos-harness/src/metaos_harness/graph.py)、[业务 providers](../../../../plugins/roborsi-components/src/metaos_roborsi/providers.py) |
 | 启动 OS、独立 Python 应用、服务，绑定模型与资产 | `metaos.local-harness/v1` 与 `metaos.local-resource/v1`；本地文件资源池 | [本地 composer](../../../../scripts/metaos_local.py)、[本地装配说明](../../../../docs/local-composition.md) |
 | 选择 N 条任务、隔离执行、续跑与汇总 | Harness providers `campaign.roborsi_libero`、`executor.roborsi_local` | [campaign CLI](../../../../plugins/roborsi-campaign/src/metaos_roborsi_campaign/cli.py)、[campaign 文档](../../../../docs/roborsi-campaign.md) |
-| 开发通用事务化 campaign 与 benchmark executor | `campaign.transactional` 消费 `metaos.campaign.executor/v1` | [契约及运行入口](../../../../docs/campaign-attempts.md)、[编排器](../../../../packages/metaos-harness/src/metaos_harness/campaign.py)；RoboCasa executor 尚待接入 |
+| 开发通用事务化 campaign 与 benchmark executor | `campaign.transactional` 消费 `metaos.campaign.executor/v1`；独立 `executor.robocasa_local` | [契约](../../../../docs/campaign-attempts.md)、[RoboCasa campaign](../../../../docs/robocasa-campaign.md)、[编排器](../../../../packages/metaos-harness/src/metaos_harness/campaign.py)；新入口已做 CPU/历史证据验证，未新跑 GPU 仿真 |
 
 ## 运行链路与隔离
 

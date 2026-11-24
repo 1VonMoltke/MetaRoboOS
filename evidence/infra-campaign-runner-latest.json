@@ -11,7 +11,7 @@
     "cpu_run": "/data3/xzx/MetaRoboOS/work/infra-campaign-runner-final-20261124/cpu-campaign-run/attempts/aeb4b08ef3864c9c878ead97ad6530da/run/run.json",
     "qualification_script": "/data3/xzx/MetaRoboOS/work/infra-campaign-runner-final-20261124/qualify_cpu.py",
     "verification_script": "/data3/xzx/MetaRoboOS/work/infra-campaign-runner-final-20261124/verify_release.py",
-    "contract": "/data3/xzx/MetaRoboOS/docs/campaign-attempts.md"
+    "contract": "/data3/xzx/MetaRoboOS/work/infra-robocasa-campaign-20261124/prior-contracts/campaign-attempts-08da0ed.md"
   },
   "sha256": {
     "summary": "15cc8819428ad72c373b882391d1b40fcf759fb024cf399bc0cb8335c0967003",

@@ -1,0 +1,78 @@
+# RoboCasa 事务化 campaign
+
+`metaos-robocasa-campaign` 提供独立 Harness provider `executor.robocasa_local`，将原生 RoboCasa Target50 episode 接到 `campaign.transactional`。它不导入原生 Agent、模型或仿真依赖；这些继续留在原生 Harness 环境和 OS 拥有的容器中。原 LIBERO campaign 的入口不变。
+
+## 组件与工作区
+
+```text
+campaign.transactional → executor.robocasa_local
+                       → 每个 attempt 的 metaos-local Bundle
+                       → Manager / Worker / RoboCasa Device + 原生 Harness / Agent
+```
+
+executor 消费一个已构建的 RoboCasa 本地模板 Bundle、显式 panel、composer 脚本和原生 Agent 配置 SHA256。任务白名单来自模板源资产的 `robots/robocasa/eval/target50.json`，拒绝 seed 0、重复 task/seed、错误 split 和超出设备 seed allowlist 的采样。兼容历史 68 条 panel 的 `cases` 格式；`baseline_success` 不进入执行任务身份，但原 panel 文件本身仍被锁定。
+
+```text
+campaign-output/
+  campaign.json                 # 不可变 run_id、工作区、manifest/revision
+  campaign.lock
+  attempts.sqlite3              # 事务状态与事件链
+  summary.json                  # 原子快照
+  attempts/<attempt_id>/
+    launch.json                 # preparing / spawning / launched 等启动事实
+    episode.json                # run/revision/attempt/task 与派生 Bundle 身份
+    local.json
+    resources/                  # 独立描述及 task.json；引用共享的冻结源资产
+    bundle/                     # 本 attempt 的内容锁
+    launcher.log
+    run/                        # composer、Manager/Worker、原生结果和媒体
+    audits/score-<sha256>.json   # 原生评分及文件哈希索引
+    audits/cleanup-<sha256>.json # 独立资源清理快照
+```
+
+不为每个任务复制整棵源资产；只替换 context 的任务文件引用。派生时重新构建并核对其他输入及 OS plan 与模板一致，禁止改写旧模板或原生环境。改变模型、ICL、镜像、解释器或预算时，应创建新模板和 campaign Bundle；旧 campaign 不接受身份漂移后的 `--resume`。
+
+## 准备与启动
+
+先按 [RoboCasa 集成说明](robocasa-integration.md) 和 [运行恢复说明](robocasa-runtime-recovery.md) 准备原生资产、不可变镜像和单任务模板。OS 环境需包含当前 lifecycle budget 实现；executor 在 preflight 检查 `manage` 的 Worker/native cleanup 参数。不要升级历史实验环境来满足这一要求，应创建新环境和模板。原生 Harness 环境需非 editable 安装并能加载被冻结的原生 AgentConfig。
+
+`CAMPAIGN_PY` 是新建的轻量环境：安装当前 `metaos-harness`、`metaos-runtime` 和 `metaos-robocasa-campaign` wheel。它与模板引用的 OS、原生 Harness 解释器可以不同。先设置 `ROBOCASA_TEMPLATE`（模板目录）、`ROBOCASA_PANEL`（显式采样文件）和新的输出路径。
+
+```bash
+"$CAMPAIGN_PY" -I -B -m metaos_harness.cli components
+# 读取并校验原生 AgentConfig 的指纹，不创建 Agent、不联系模型或设备。
+"$CAMPAIGN_PY" -I -B -m metaos_robocasa_campaign.cli \
+  --template-bundle "$ROBOCASA_TEMPLATE" --panel "$ROBOCASA_PANEL" \
+  --composer "$PWD/scripts/metaos_local.py" \
+  --count 20 --infra-retries 0 --output "$ROBOCASA_CAMPAIGN"
+"$CAMPAIGN_PY" -I -B -m metaos_harness.campaign_cli verify --bundle "$ROBOCASA_CAMPAIGN"
+
+# 在当前环境提供 OPENAI_API_KEY，勿写入配置或命令参数。
+"$CAMPAIGN_PY" -I -B -m metaos_harness.campaign_cli run \
+  --bundle "$ROBOCASA_CAMPAIGN" --output "$ROBOCASA_OUTPUT"
+# 同一 Bundle 和输出，且没有仍持锁的 launcher：
+"$CAMPAIGN_PY" -I -B -m metaos_harness.campaign_cli run \
+  --bundle "$ROBOCASA_CAMPAIGN" --output "$ROBOCASA_OUTPUT" --resume
+```
+
+安装后的命令分别为 `metaos-robocasa-campaign`（构建辅助入口）和 `metaos-attempt-campaign`（通用 plan/build/verify/run）。`--count` 是 panel 前 N 条或 `all`；`--timeout` 默认 14400 秒，是 composer 的运行预算，原生内部时限仍受模板/原生协议约束。通用编排器另支持固定 seed 的随机选取，见 [attempt 契约](campaign-attempts.md)。
+
+prepare/build/verify 不启动 episode。运行前 preflight 核对模板字节、OS 生命周期接口、必需凭据和原生 Agent 配置指纹。模型连通性、磁盘准入及托管 SSH 隧道尚待 P1 模块接入；这里没有自动重启共享模型服务或重建外部隧道。
+
+## 评分、清理与恢复
+
+评分审计独立核对 task/seed/split、原生协议、镜像和 Agent 指纹、原生 score 哈希、`states.json` 的 `extras.success`、完整 runner trace 及事件哈希、ICL case/release 证据、非空模型请求日志和媒体/benchmark artifact 哈希。有效 task_failure 也是评分，不因失败而重试。审计快照仅保留公开身份与哈希，不复制提示词、请求正文或凭据。
+
+恢复以及启动下一条前，已生成评分快照指向的原始证据会再次核验。相同进程中按文件设备/inode/大小/mtime/ctime 缓存哈希，文件变化即重新读取；新进程重新计算哈希。复制或移动工作区不能冒用原运行身份。
+
+清理审计另查 composer/application/Agent/Worker 的完整 PID/start_ticks/boot_id、匹配 generation 的 Worker 关闭标记、Manager shutdown、租约归零、容器 ownership journal 及当前 Docker inspect。Docker 查询有界，错误或超时不算容器不存在；不会执行 `run/start/rm`。已不存在的资源不能追溯改写历史 `cleanup_unconfirmed`，强杀也不算确认清理。
+
+启动前先持久化 spawning；Popen 后保存身份、回调 running 并让 launcher 继承 ledger 锁。未知启动区间只能观察，不能重放。没有调用 launcher 的准备阶段可保留无资源证明；清理未确认时阻止下一条。取消时先给 composer 完整清理预算，超出后保留 supervisor escalation 证据，不宣称成功。
+
+完整停止、评分与重试规则由通用编排器负责：仅已分类且确认清理的 infra 错误允许在冻结预算内重试；Agent/实现/审计错误不自动重试，也不重新挑选最佳分数。
+
+## 验证范围
+
+本阶段验证包括已安装 wheel 的组件发现、业务图 plan/build/verify、RoboCasa 评分/清理及故障注入、真实 launcher 与事务编排器组合；另使用真实 RoboCasa 资源模板验证派生 Bundle、内容锁及缺少凭据时零 attempt 启动。历史同批 68 条原生产物只读审计全部通过，仍为 29 成功、39 任务失败，保留历史混合政策和清理限制。
+
+**本阶段没有新运行 GPU 仿真或远程模型测评。** CPU 原生产物 fixture 不代表真实 benchmark 成绩，历史审计也不是重新复现实验。验收索引见 [RoboCasa campaign 记录](../evidence/infra-robocasa-campaign-latest.json)。统一首错导出、模型连接、存储准入、完整政策冻结与诊断 CLI 仍按 [进度表](infra-improvement-progress.md) 推进。

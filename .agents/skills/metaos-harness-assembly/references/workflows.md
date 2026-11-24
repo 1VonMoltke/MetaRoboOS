@@ -41,7 +41,7 @@ Mock 的 SQLite 状态写入也受文件系统延迟影响。定位问题时可�
 
 自定义契约使用 `Host` 或自己的应用入口。当前 `metaos_harness.cli run` 的 Experiment schema 和结果提取是 LIBERO/RoboRSI 专用，不是任意业务图的通用 runner。
 
-事务化 campaign 可用 `metaos_harness.campaign_cli plan/build/verify/run` 或安装后的 `metaos-attempt-campaign`；声明中将已安装的 `metaos.campaign.executor/v1` provider 绑定到 `campaign.transactional`。详见 [attempt 契约与命令](../../../../docs/campaign-attempts.md)。plan/build/verify 不打开 provider；run 支持相同 Bundle/工作区的 `--resume`，先观察旧 attempt 再决定是否启动新任务，清理未确认时阻断下一条。当前已验证 CPU mock，RoboCasa executor 尚未提供，不能把这一入口当作现成的 RoboCasa campaign。
+事务化 campaign 可用 `metaos_harness.campaign_cli plan/build/verify/run` 或安装后的 `metaos-attempt-campaign`；声明中将已安装的 `metaos.campaign.executor/v1` provider 绑定到 `campaign.transactional`。详见 [attempt 契约与命令](../../../../docs/campaign-attempts.md)。plan/build/verify 不打开 provider；run 支持相同 Bundle/工作区的 `--resume`，先观察旧 attempt 再决定是否启动新任务，清理未确认时阻断下一条。RoboCasa 使用独立安装的 `executor.robocasa_local` 和 [构建流程](../../../../docs/robocasa-campaign.md)；新入口已做 CPU/真实模板/历史原生证据验证，尚未新跑 GPU 仿真。
 
 ## C. 原 RoboRSI：单任务 LIBERO
 

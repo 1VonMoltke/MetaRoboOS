@@ -1,6 +1,6 @@
 # Campaign attempt 事务记录
 
-`metaos_harness.attempts.AttemptLedger` 是不依赖 benchmark、模型或 Runtime 的 Harness 库。`campaign.transactional` 现已提供消费该 ledger 的可组装编排器，独立 CLI 为 `metaos-attempt-campaign`。RoboCasa executor/provider 尚未接入，因此本入口目前不能直接启动 RoboCasa 测评；原 LIBERO campaign 保留原有入口和行为。完整进度见 [基础设施改进进度](infra-improvement-progress.md)。
+`metaos_harness.attempts.AttemptLedger` 是不依赖 benchmark、模型或 Runtime 的 Harness 库。`campaign.transactional` 提供消费该 ledger 的可组装编排器，独立 CLI 为 `metaos-attempt-campaign`。[RoboCasa executor/provider](robocasa-campaign.md) 已接入，需单独安装 `metaos-robocasa-campaign` 并准备原生模板；原 LIBERO campaign 保留原有入口和行为。完整进度见 [基础设施改进进度](infra-improvement-progress.md)。
 
 ## 身份与生命周期
 
