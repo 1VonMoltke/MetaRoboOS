@@ -20,6 +20,8 @@ OS 环境
 
 `serve` 是兼容的 P0 单进程入口。P2 使用 `manage`，每个实例拥有独立进程；一个实例内的依赖图仍可包含多个协作组件。进程隔离不能推导出真实硬件的独立安全停止保证。
 
+当前控制延迟、heartbeat/health 观察状态、后台遥测与进程故障检查见 [控制通信](control-latency.md)。`Client.health()` 提供 Manager 指标，`Client.instances()` 的 `last_health/health_updated_at_ns` 提供最近一次 Worker 采样；观察状态不代替租约权限。
+
 ## 启动与人工检查
 
 先完整运行 README 中的 P1/P2 bootstrap。最近一次证据索引保存在 `evidence/p1p2-latest.json`；若索引标注未完成，必须检查其中具体的通过范围。

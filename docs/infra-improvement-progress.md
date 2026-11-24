@@ -9,7 +9,7 @@
 | P0-1 | 生命周期 deadline、取消传播和清理预算 | 核心实现与回归完成 | [预算契约](lifecycle-budgets.md)、[验收索引](../evidence/infra-lifecycle-latest.json)；真实慢 Worker、启动取消、失权及容器删除回复丢失；未做 GPU 测评 |
 | P0-2 | 可复用 campaign/attempt 事务状态机 | ledger、通用编排器/CLI 和 RoboCasa executor/provider 已实现；CPU 与历史产物验证通过，未新跑 GPU 仿真 | [attempt 契约](campaign-attempts.md)、[编排器验收](../evidence/infra-campaign-runner-latest.json)、[RoboCasa 验收](../evidence/infra-robocasa-campaign-latest.json)；独立评分/清理、跨重启预算、崩溃持锁、真实模板派生与 68 条原生证据只读核验 |
 | P0-3 | 统一首错和资源证据 | 核心实现与 CPU/进程/Docker 验证完成；未新跑 GPU 仿真 | [诊断契约](diagnostic-evidence.md)、[验收索引](../evidence/infra-diagnostics-latest.json)；263 项回归、真实 Manager/Worker 首错与停止子错留存、离线安全导出、七个发行包的源码/wheel/安装字节核对 |
-| P1-1 | 控制路径延迟与持续故障注入 | 待完善 | 遥测阻塞超过 TTL 不阻断控制，实际失权仍 fencing，无重复执行 |
+| P1-1 | 控制路径延迟与持续故障注入 | 核心实现与独立 Worker CPU 故障回归完成 | [控制通信契约](control-latency.md)、[验收索引](../evidence/infra-control-latest.json)；202 项回归及最终 6 项定向复核，日志/目录写入入口阻塞超过 TTL、周期丢回复、真实心跳/租约到期及精确到期边界 |
 | P1-2 | 声明式模型连接资源 | 待实现 | 故障分类、有界恢复、只管理拥有的隧道，保持共享服务 |
 | P1-3 | 存储准入与指标 | 待实现 | 输出盘及 Docker 盘空间、inode、I/O 延迟，水位和日志上限 |
 | P1-4 | 冻结实验政策 | 待实现 | 每次 attempt 固定模型/ICL/镜像/包/代码/重试/预算，变更产生 revision，分段披露 |
@@ -34,6 +34,16 @@ planned/waiting/starting/running/scored/cleanup_pending/finished、评分与清�
 
 开发检查期间 `/data3` 实际发生 ENOSPC，日志已纳入验收索引。仅将本阶段开发目录迁至 `/data2/xzx/MetaRoboOS/infra-diagnostics-20261124` 后完成检查，历史实验环境未修改。此事件不证明历史 RoboCasa 阻塞由磁盘写满造成。
 
-## 下一阶段：P1
+## 已交付：P1-1
 
-先完善控制通信延迟与持续故障注入，再推进声明式模型连接、存储准入/指标和实验政策冻结；完整 P2 预检、资源探针与 Skills 工作流继续保留。新事务化 RoboCasa executor 的实际 GPU episode 验收仍未完成，CPU 和历史证据核验不能替代它。
+辅助事件日志使用独立 journal 锁和有上限的后台队列，不再占据控制/数据库锁；进度继续按命令合并。命令接受、首错、终态、epoch 与故障隔离保持同步 SQLite 提交。队列丢失计数可见，辅助日志不再承担恢复权威。Manager 心跳异常路径改为内存观察，health/heartbeat 状态和固定操作名的延迟直方图、锁等待、遥测积压可通过健康接口读取；监控已停止或判定故障时，公开健康状态立即降级，不等待 Catalog 的故障提交。
+
+Worker 在心跳和控制 RPC 入口检查权限期限，阻止迟到心跳在 watchdog 尚未调度时恢复旧 Manager。真实独立 Worker 测试同时阻塞 journal 11.5 秒与约 4.66 MB Catalog 记录的提交入口，超过 10 秒租约 TTL，并施加并发查询和周期性心跳回复丢失。最终定向样例完成 75 次续租，丢失 18 次回复，最大续租耗时约 7 毫秒；身份/epoch 不变，仅执行一次，终态在日志仍阻塞时提交。真实租约到期和心跳中断均能在日志阻塞期间停止动作，旧权限不能恢复。所有样例拥有的 Worker 已核对退出。
+
+8 组 202 项回归无跳过；最后一次只修改健康采样读取监控句柄的竞争窗口后，另复核 6 项控制故障检查，未重复计入 202 项。runtime 源码/wheel/wheelhouse/安装字节一致，上阶段验收文件和七个 wheel 的哈希保持不变。开发中一次离线装配检查因新 wheelhouse 被旧同版本 runtime 覆盖而正确拒绝；构建脚本已保证新 wheel 优先，原失败日志和最终通过结果分别保留。本阶段没有修改历史环境，也没有新 GPU 测评。
+
+这些是指定 CPU 故障下的验证，不是硬实时或任意拥塞保证。权威 SQLite 提交、设备不合作或操作系统长时间不调度的阻塞不能通过异步遥测消除；共享清理预算和故障隔离仍须保留。
+
+## 下一阶段：P1-2
+
+继续推进声明式模型连接资源，再完成存储准入/指标和实验政策冻结；完整 P2 预检、资源探针与 Skills 工作流继续保留。新事务化 RoboCasa executor 的实际 GPU episode 验收仍未完成，CPU 和历史证据核验不能替代它。

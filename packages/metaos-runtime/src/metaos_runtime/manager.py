@@ -20,12 +20,14 @@ from .process import alive, atomic_json, process_identity, terminate
 from metaos_contracts.lifecycle import Deadline, deadline_scope
 from .native import cleanup_native
 from .worker import WorkerClient
+from .metrics import MonitorState, Timings
 
 
 class Catalog:
     def __init__(self, root):
         self.root = Path(root)
         self.lock = threading.RLock()
+        self.metrics = Timings(("commit", "lock_wait"))
         self.db = sqlite3.connect(self.root / "catalog.sqlite3", check_same_thread=False)
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("CREATE TABLE IF NOT EXISTS instances (id TEXT PRIMARY KEY, record TEXT NOT NULL)")
@@ -75,8 +77,8 @@ class Catalog:
         row["updated_at_ns"] = time.time_ns()
         raw = json.dumps(row, allow_nan=False)
         started = time.monotonic()
-        with self.lock:
-            with self.db:
+        with self.metrics.wait_lock("lock_wait", self.lock):
+            with self.metrics.measure("commit"), self.db:
                 self.db.execute("INSERT OR REPLACE INTO instances VALUES (?,?)", (row["id"], raw))
             with self.snapshot_lock:
                 self._rows[row["id"]] = row
@@ -125,6 +127,8 @@ class Manager:
         self.clock_id = "monotonic:" + uuid.uuid4().hex
         self.lock = threading.RLock()
         self.clients, self.monitors, self.processes = {}, {}, {}
+        self.monitor_states = {}
+        self.metrics = Timings(("renew.forward",))
         self.closing = threading.Event()
 
     def info(self):
@@ -146,14 +150,24 @@ class Manager:
         rows = []
         for row in self.catalog.records(descriptors=False).values():
             rows.append({k: row.get(k) for k in ("id", "generation", "desired", "actual", "identity", "fingerprint",
-                "resource_ids", "last_error", "updated_at_ns", "last_health")})
+                "resource_ids", "last_error", "updated_at_ns", "last_health", "health_updated_at_ns")})
         return rows
 
     def health(self):
         rows = self.instances()
-        return {"status": "degraded" if any(row["desired"] == "running" and row["actual"] != "running" for row in rows) else "ready",
+        monitors = {}
+        for name, state in list(self.monitor_states.items()):
+            monitor = self.monitors.get(name)
+            monitors[name] = state.snapshot(monitor is None or monitor[0].is_set())
+        degraded = any(row["desired"] == "running" and (row["actual"] != "running"
+            or monitors.get(row["id"], {}).get("stopped", False)
+            or monitors.get(row["id"], {}).get("fault_code") is not None) for row in rows)
+        return {"status": "degraded" if degraded else "ready",
             "instances": [{"id": row["id"], "desired": row["desired"], "actual": row["actual"],
-                "last_error": row["last_error"]} for row in rows], **self.info()}
+                "last_error": row["last_error"]} for row in rows], **self.info(),
+            "control_metrics": self.metrics.snapshot(),
+            "catalog_metrics": self.catalog.metrics.snapshot(),
+            "monitors": monitors}
 
     def register(self, instance_id, spec, start=True):
         with self.lock:
@@ -303,11 +317,10 @@ class Manager:
         heartbeat_client = copy.copy(client)
         heartbeat_client.timeout = min(getattr(client, "timeout", 3.), .25)
         generation = getattr(client, "ready", {}).get("generation")
-        def diagnostic(method, exc, **values):
-            print(json.dumps({"event": "monitor_rpc_error", "instance_id": instance_id,
-                "method": method, "error_code": exc.code, "at_ns": time.monotonic_ns(),
-                **values}), flush=True)
+        state = MonitorState()
+        self.monitor_states[instance_id] = state
         def failed(exc):
+            state.fail(exc.code)
             stop.set()
             row = self.record(instance_id)
             if row["actual"] == "running":
@@ -317,11 +330,13 @@ class Manager:
             confirmed_at = time.monotonic()
             while not stop.wait(.15) and not self.closing.is_set():
                 try:
-                    heartbeat_client.call("heartbeat", manager_id=self.id)
+                    with state.timings.measure("heartbeat.rpc"):
+                        heartbeat_client.call("heartbeat", manager_id=self.id)
+                    state.record("heartbeat")
                     confirmed_at = time.monotonic()
                 except SystemError as exc:
                     elapsed = time.monotonic() - confirmed_at
-                    diagnostic("heartbeat", exc, since_confirmation_s=elapsed)
+                    state.record("heartbeat", exc.code)
                     if exc.code == "worker_unavailable" and elapsed < 1.0:
                         continue
                     failed(exc)
@@ -333,13 +348,15 @@ class Manager:
                     return
             while not stop.wait(1.) and not self.closing.is_set():
                 try:
-                    snapshot = client.call("health")
+                    with state.timings.measure("health.rpc"):
+                        snapshot = client.call("health")
+                    state.record("health")
                     transport_failures = 0
                     if stop.is_set() or not self.catalog.update_health(instance_id, snapshot, generation):
                         return
                 except SystemError as exc:
                     transport_failures += 1
-                    diagnostic("health", exc, consecutive_failures=transport_failures)
+                    state.record("health", exc.code)
                     # One failed observation must not disable healthy heartbeats.
                     # Two consecutive failures still quarantine a blocked worker.
                     if exc.code == "worker_unavailable" and transport_failures < 2:
@@ -389,7 +406,8 @@ class Manager:
         return self._client(self._instance_for(request.resource_id)).call("acquire", owner=owner, request=request.model_dump(mode="json"))
 
     def renew(self, owner, reference, ttl_s):
-        return self._client(self._instance_for(reference.resource_id)).call("renew", owner=owner, reference=reference.model_dump(mode="json"), ttl_s=ttl_s)
+        with self.metrics.measure("renew.forward"):
+            return self._client(self._instance_for(reference.resource_id)).call("renew", owner=owner, reference=reference.model_dump(mode="json"), ttl_s=ttl_s)
 
     def release(self, owner, reference):
         return self._client(self._instance_for(reference.resource_id)).call("release", owner=owner, reference=reference.model_dump(mode="json"))

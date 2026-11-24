@@ -99,7 +99,7 @@ class PersistenceLivenessTests(unittest.TestCase):
             request = command(client, initial, 13.)
             client.submit(request)
             wait(lambda: client.result(request["command_id"])["status"] == "executing")
-            unlock = self.hold_persistence(gateway.store.lock)
+            unlock = self.hold_persistence(gateway.store.journal_lock)
             try:
                 until = time.monotonic() + 11.5
                 progress = []

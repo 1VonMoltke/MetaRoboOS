@@ -58,6 +58,8 @@ DeviceAPI -> 原生仿真、技能执行进程 -> 原生评分与媒体
 
 ## 按问题继续阅读
 
+- 控制通信与慢遥测：[时限、观察状态与指标](../../../../docs/control-latency.md)。Manager 的 heartbeat/health 观察、Worker 租约与实际设备状态分别判断；辅助 events 日志不授权恢复动作，权威命令/epoch 仍同步提交。
+
 - 首错/资源关联：[公共诊断包](../../../../packages/metaos-diagnostics/src/metaos_diagnostics/__init__.py)、[诊断契约与离线导出](../../../../docs/diagnostic-evidence.md)。OS 与 Harness 均依赖该无第三方依赖包，仍保持 SDK/原生模型隔离。
 
 - 设备接入：[Mock + Monitor](../../../../plugins/mock-arm/src/metaos_mock_arm/__init__.py)、[SystemSpec 示例](../../../../configs/p0-monitor.yaml)。

@@ -61,20 +61,32 @@ class Authority:
         self.heartbeat_lock = threading.RLock()
         self.manager = None
         self.heartbeat_at = 0
+        self.pending_loss = None
         gateway.suspend("awaiting_manager")
         self.watchdog = threading.Thread(target=self.watch, name="metaos-manager-watchdog", daemon=True)
         self.watchdog.start()
+
+    def _now(self):
+        return time.monotonic()
+
+    def _expire_manager(self):
+        # Called under heartbeat_lock. A late RPC cannot revive authority in
+        # the interval before the watchdog thread next gets scheduled.
+        gap = self._now() - self.heartbeat_at
+        if self.manager is not None and gap >= self.heartbeat_timeout_s:
+            self.pending_loss = (self.manager, gap)
+            self.manager = None
+            self.gateway.suspension_reason = "manager_lost"
+            self.gateway.suspended.set()
 
     def watch(self):
         while not self.stopping.wait(0.02):
             lost = False
             with self.heartbeat_lock:
-                if self.manager is not None and time.monotonic() - self.heartbeat_at > self.heartbeat_timeout_s:
-                    gap = time.monotonic() - self.heartbeat_at
-                    previous_manager = self.manager
-                    self.manager = None
-                    self.gateway.suspension_reason = "manager_lost"
-                    self.gateway.suspended.set()
+                self._expire_manager()
+                if self.pending_loss is not None:
+                    previous_manager, gap = self.pending_loss
+                    self.pending_loss = None
                     lost = True
             if lost:
                 with self.lock:
@@ -86,15 +98,16 @@ class Authority:
                     try:
                         self.gateway.suspend("manager_lost")
                     except SystemError as exc:
-                        self.gateway.store.event("manager_loss_stop_unconfirmed", error_code=exc.code)
+                        self.gateway.store.telemetry("manager_loss_stop_unconfirmed", error_code=exc.code)
                     finally:
-                        self.gateway.store.event("manager_heartbeat_lost", manager_id=previous_manager,
+                        self.gateway.store.telemetry("manager_heartbeat_lost", manager_id=previous_manager,
                             gap_s=gap, timeout_s=self.heartbeat_timeout_s)
 
     def invoke(self, method, arguments):
         if method in {"acquire", "renew", "release", "submit", "cancel", "shutdown", "reconcile"}:
             with self.lock:
                 with self.heartbeat_lock:
+                    self._expire_manager()
                     if self.manager is None or arguments.get("manager_id") != self.manager:
                         raise SystemError("stale_manager", "Execution authority belongs to another manager generation")
                 return self._invoke(method, arguments)
@@ -108,15 +121,17 @@ class Authority:
                 gateway.clock_id = arguments["clock_id"]
                 with self.heartbeat_lock:
                     self.manager = arguments["manager_id"]
-                    self.heartbeat_at = time.monotonic()
+                    self.heartbeat_at = self._now()
+                    self.pending_loss = None
                 gateway.resume()
-                gateway.store.event("manager_claimed", manager_id=self.manager, clock_id=gateway.clock_id)
+                gateway.store.telemetry("manager_claimed", manager_id=self.manager, clock_id=gateway.clock_id)
                 return gateway.snapshot()
         if method == "heartbeat":
             with self.heartbeat_lock:
-                if self.manager != arguments["manager_id"]:
+                self._expire_manager()
+                if self.manager is None or self.manager != arguments["manager_id"]:
                     raise SystemError("stale_manager", "Worker belongs to another manager generation")
-                self.heartbeat_at = time.monotonic()
+                self.heartbeat_at = self._now()
                 return {"ok": True, "manager_id": self.manager}
         if method == "health":
             return gateway.snapshot()

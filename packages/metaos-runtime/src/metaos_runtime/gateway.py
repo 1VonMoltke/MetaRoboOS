@@ -17,6 +17,7 @@ from metaos_diagnostics import from_exception, scope
 
 from .composition import fingerprint
 from .store import Store
+from .metrics import Timings
 
 
 @dataclass
@@ -47,6 +48,7 @@ class Gateway:
     def __init__(self, resources, workspace):
         self.clock_id = "monotonic:" + uuid.uuid4().hex
         self.store = Store(workspace)
+        self.metrics = Timings(("renew.lock_wait", "renew.total"))
         self.slots = {name: Slot(device, device.describe_resource()) for name, device in resources.items()}
         self.identity_lock = RLock()
         self.closing = Event()
@@ -101,9 +103,9 @@ class Gateway:
         if slot.lease is not None and time.monotonic_ns() >= slot.lease.expires_at_ns:
             if slot.active is not None and slot.active.cancel_reason is None:
                 slot.active.cancel_reason = "lease_expired"
-            self.store.event("lease_expired", resource_id=slot.descriptor.resource_id,
-                             control_epoch=slot.lease.control_epoch)
+            epoch = slot.lease.control_epoch
             slot.lease = None
+            self.store.telemetry("lease_expired", resource_id=slot.descriptor.resource_id, control_epoch=epoch)
 
     def _lease(self, slot, owner, reference):
         self._expire(slot)
@@ -128,12 +130,12 @@ class Gateway:
                 lease_id=uuid.uuid4().hex, control_epoch=self.store.epoch(request.resource_id),
                 clock_id=self.clock_id, expires_at_ns=time.monotonic_ns() + int(request.ttl_s * 1e9))
             slot.lease = grant
-            self.store.event("lease_acquired", **grant.model_dump(mode="json"))
+            self.store.telemetry("lease_acquired", **grant.model_dump(mode="json"))
             return grant.model_dump(mode="json")
 
     def renew(self, owner, reference, ttl_s):
         slot = self._slot(reference.resource_id)
-        with slot.lock:
+        with self.metrics.measure("renew.total"), self.metrics.wait_lock("renew.lock_wait", slot.lock):
             if self.closing.is_set() or self.suspended.is_set():
                 raise SystemError("shutting_down", "Gateway is shutting down", 503)
             grant = self._lease(slot, owner, reference)
@@ -148,7 +150,7 @@ class Gateway:
             slot.lease = None
             if active is not None and active.cancel_reason is None:
                 active.cancel_reason = "lease_released"
-            self.store.event("lease_released", resource_id=reference.resource_id, control_epoch=grant.control_epoch)
+            self.store.telemetry("lease_released", resource_id=reference.resource_id, control_epoch=grant.control_epoch)
         if active is not None and not active.done.wait(2.0):
             raise SystemError("stop_unconfirmed", "Stop confirmation was not received", 503)
         if slot.fault:
@@ -206,7 +208,7 @@ class Gateway:
                           "created_at_ns": now, "updated_at_ns": now, "clock_id": self.clock_id}
                 active = Active(request, owner, record, digest)
                 self.store.save(record, digest)
-                self.store.event("command_accepted", **record)
+                self.store.telemetry("command_accepted", **record)
                 slot.active = active
                 active.thread = Thread(target=self._execute, args=(slot, active),
                                        name="metaos-command-" + request.command_id, daemon=True)
@@ -224,7 +226,7 @@ class Gateway:
             self.store.progress(active.record, active.digest)
         else:
             self.store.save(active.record, active.digest)
-            self.store.event("command_update", **active.record)
+            self.store.telemetry("command_update", **active.record)
 
     @staticmethod
     def _error_info(exc, *, stage="device.execute"):
@@ -352,7 +354,7 @@ class Gateway:
         for active in waiting:
             if not active.done.wait(2.0):
                 raise SystemError("stop_unconfirmed", "Worker action did not confirm stopping", 503)
-        self.store.event("control_suspended", reason=reason)
+        self.store.telemetry("control_suspended", reason=reason)
         return self.snapshot()
 
     def resume(self):
@@ -360,7 +362,7 @@ class Gateway:
             raise SystemError("resource_busy", "Reconciliation must finish before control resumes")
         self.suspension_reason = None
         self.suspended.clear()
-        self.store.event("control_resumed")
+        self.store.telemetry("control_resumed")
 
     def reconcile(self, resource, acknowledge):
         if acknowledge is not True:
@@ -376,14 +378,16 @@ class Gateway:
             slot.fault = False
             self.store.fault(resource)
             epoch = self.store.epoch(resource)
-            self.store.event("resource_reconciled", resource_id=resource, control_epoch=epoch, stop=evidence)
+            self.store.telemetry("resource_reconciled", resource_id=resource, control_epoch=epoch, stop=evidence)
             return {"resource_id": resource, "control_epoch": epoch, "stop": evidence, "state": sample.model_dump(mode="json")}
 
     def snapshot(self):
         return {"clock_id": self.clock_id, "suspended": self.suspended.is_set(),
                 "reason": self.suspension_reason, "resources": [self.state(name) for name in self.slots],
                 "active_leases": sum(slot.lease is not None for slot in self.slots.values()),
-                "active_commands": [slot.active.request.command_id for slot in self.slots.values() if slot.active is not None]}
+                "active_commands": [slot.active.request.command_id for slot in self.slots.values() if slot.active is not None],
+                "control_metrics": self.metrics.snapshot(), "persistence_metrics": self.store.metrics.snapshot(),
+                "telemetry": self.store.telemetry_status()}
 
     def close(self, *, deadline=None):
         self.cleanup_deadline = deadline
@@ -399,5 +403,5 @@ class Gateway:
         for slot in self.slots.values():
             with slot.lock:
                 slot.lease = None
-        self.store.event("gateway_closed", live_workers=remaining, active_leases=0)
+        self.store.telemetry("gateway_closed", live_workers=remaining, active_leases=0)
         self.store.close()

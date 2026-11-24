@@ -1,0 +1,29 @@
+{
+  "created_at": "2026-11-24T10:21:50.180027+00:00",
+  "status": "passed",
+  "scope": "P1-1 control/telemetry separation, bounded in-memory observations and sustained independent Worker CPU faults",
+  "total_passed": 202,
+  "gpu_evaluation": false,
+  "artifacts": {
+    "summary": "/data2/xzx/MetaRoboOS/infra-control-20261124/validation-summary.json",
+    "source_verification": "/data2/xzx/MetaRoboOS/infra-control-20261124/source-verification.json",
+    "fault_scenarios": "/data2/xzx/MetaRoboOS/infra-control-20261124/fault-scenarios.json",
+    "build_script": "/data2/xzx/MetaRoboOS/infra-control-20261124/build_env.py",
+    "test_script": "/data2/xzx/MetaRoboOS/infra-control-20261124/qualify.py",
+    "verification_script": "/data2/xzx/MetaRoboOS/infra-control-20261124/verify.py",
+    "contract": "/data2/xzx/MetaRoboOS/infra-control-20261124/control-latency-contract.md",
+    "owned_processes": "/data2/xzx/MetaRoboOS/infra-control-20261124/all-owned-processes.json",
+    "development_wheelhouse_drift_log": "/data2/xzx/MetaRoboOS/infra-control-20261124/local-development.log"
+  },
+  "sha256": {
+    "summary": "9e10b4623df2e0184bbae05da2106801ec5abaa3392d11ca9c728ba087191647",
+    "source_verification": "985bf2222a0a98d759e9a2a453ea2a6a6fff74766889da98e08f4fa6b861273c",
+    "fault_scenarios": "cde5a656e0bcb04b10d53d7e4476cf28279429048e69c1d17f6d5d8287fcfd20",
+    "build_script": "14bc083c3a42dfbb7f353e20b8cf94525274c4e6045fadbd31224c289e9c544d",
+    "test_script": "abaf9eebe19f17149f30e2fe04e8dda05fb23435c873a0f3c516276c32d79f94",
+    "verification_script": "6a68cabf9d915ebf3fbee416c66acf9afbe680b591c0033a0dde189265bebdfa",
+    "contract": "3484bf35f13ff99d8654d78c658b1c8d3f755d2d85525f5a2651eee67e52a276",
+    "owned_processes": "6f8efc7e1970c0f8a6fb0b78bdfc63eea7e96d7bec4dabf54e5af885d96ec6d4",
+    "development_wheelhouse_drift_log": "a923a52bfdf652bab3c7e1c53c1480dd927ce3ec44adc704ca64d796d882899c"
+  }
+}

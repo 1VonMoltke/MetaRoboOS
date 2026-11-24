@@ -16,6 +16,7 @@ class AuthorityTests(unittest.TestCase):
                 self.store = self
             def event(self, *args, **kwargs):
                 pass
+            telemetry = event
             def suspend(self, reason):
                 self.suspended.set()
                 return {}
@@ -37,7 +38,7 @@ class AuthorityTests(unittest.TestCase):
                 time.sleep(2.1)
         manager = object.__new__(Manager)
         manager.id, manager.clock_id = "current", "clock"
-        manager.clients, manager.monitors = {}, {}
+        manager.clients, manager.monitors, manager.monitor_states = {}, {}, {}
         manager.closing, manager.catalog = threading.Event(), Catalog()
         manager.record = lambda _: {"generation": 1, "fingerprint": "content", "resource_ids": ["robots/arm"]}
         manager.directory = lambda _: "/unused"
@@ -66,6 +67,7 @@ class AuthorityTests(unittest.TestCase):
                 self.events = []
             def event(self, name, **kwargs):
                 self.events.append(name)
+            telemetry = event
             def suspend(self, reason):
                 self.suspended.set()
                 self.suspension_reason = reason

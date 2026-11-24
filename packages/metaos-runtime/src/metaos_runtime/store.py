@@ -1,6 +1,7 @@
 """Persistent command identities and monotonic fencing epochs; no automatic replay."""
 
 import copy
+from collections import deque
 import json
 import sqlite3
 import time
@@ -8,12 +9,15 @@ from pathlib import Path
 from threading import Event, RLock, Thread
 
 from metaos_contracts import TERMINAL
+from .metrics import Timings
 
 
 class Store:
     def __init__(self, workspace):
         self.root = Path(workspace)
         self.lock = RLock()
+        self.journal_lock = RLock()
+        self.metrics = Timings(("command.commit", "command.lock_wait", "journal.append", "journal.lock_wait"))
         self.db = sqlite3.connect(self.root / "state.sqlite3", check_same_thread=False)
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("CREATE TABLE IF NOT EXISTS epochs (resource TEXT PRIMARY KEY, epoch INTEGER NOT NULL)")
@@ -31,6 +35,8 @@ class Store:
         self._commands = {name: (owner, digest, json.loads(raw)) for name, owner, digest, raw in
                           self.db.execute("SELECT id,owner,digest,record FROM commands ORDER BY rowid")}
         self._pending_progress = {}
+        self._telemetry = deque(maxlen=256)
+        self._telemetry_dropped = 0
         self._progress_stop = Event()
         self._progress_writer = Thread(target=self._flush_progress, name="metaos-progress-writer", daemon=True)
         self._progress_writer.start()
@@ -49,8 +55,8 @@ class Store:
 
     def save(self, record, digest):
         record = copy.deepcopy(record)
-        with self.lock:
-            with self.db:
+        with self.metrics.wait_lock("command.lock_wait", self.lock):
+            with self.metrics.measure("command.commit"), self.db:
                 self.db.execute("INSERT OR REPLACE INTO commands VALUES (?,?,?,?)",
                     (record["command_id"], record["owner"], digest, json.dumps(record, allow_nan=False)))
             with self.snapshot_lock:
@@ -68,26 +74,52 @@ class Store:
             self._commands[record["command_id"]] = (record["owner"], digest, record)
             self._pending_progress[record["command_id"]] = record
 
+    def telemetry(self, kind, **values):
+        """Best-effort observations; bounded and never part of authority.
+
+        Command acceptance/terminal state, epochs and faults remain synchronous
+        SQLite commits. A journal stall cannot hold their database lock.
+        """
+        item = {"event": kind, "recorded_at_ns": time.monotonic_ns(), **copy.deepcopy(values)}
+        with self.snapshot_lock:
+            if len(self._telemetry) == self._telemetry.maxlen:
+                self._telemetry_dropped += 1
+            self._telemetry.append(item)
+
+    def telemetry_status(self):
+        with self.snapshot_lock:
+            return {"pending_events": len(self._telemetry), "event_limit": self._telemetry.maxlen,
+                "dropped_events": self._telemetry_dropped, "pending_progress": len(self._pending_progress)}
+
     def _flush_progress(self):
         # At most one pending snapshot per command; slow telemetry I/O cannot
         # grow an unbounded queue or hold a resource/lease or read-side lock.
-        while not self._progress_stop.wait(.5):
+        while True:
+            stopping = self._progress_stop.wait(.5)
             with self.snapshot_lock:
                 pending, self._pending_progress = self._pending_progress, {}
+                events, self._telemetry = self._telemetry, deque(maxlen=256)
             for name, record in pending.items():
                 try:
-                    with self.lock:
-                        with self.snapshot_lock:
-                            current = self._commands.get(name)
-                            if current is None or current[2]["status"] in TERMINAL:
-                                continue
-                        self.event("command_update", **record)
+                    with self.snapshot_lock:
+                        current = self._commands.get(name)
+                        if current is None or current[2]["status"] in TERMINAL:
+                            continue
+                    self.event("command_update", **record)
                 except Exception as exc:
                     print(json.dumps({"event": "progress_persistence_error", "error_type": type(exc).__name__,
                                       "at_ns": time.monotonic_ns()}), flush=True)
+            for item in events:
+                try:
+                    self.event(item["event"], **{k: v for k, v in item.items() if k != "event"})
+                except Exception:
+                    with self.snapshot_lock:
+                        self._telemetry_dropped += 1
+            if stopping:
+                return
 
     def event(self, kind, **values):
-        with self.lock:
+        with self.metrics.wait_lock("journal.lock_wait", self.journal_lock), self.metrics.measure("journal.append"):
             with (self.root / "events.jsonl").open("a") as stream:
                 stream.write(json.dumps({"event": kind, "recorded_at_ns": time.monotonic_ns(), **values}, allow_nan=False) + "\n")
 

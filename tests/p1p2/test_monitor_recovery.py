@@ -35,7 +35,7 @@ class MonitorRecoveryTests(unittest.TestCase):
     def start(self, failures):
         manager = Manager.__new__(Manager)
         manager.closing, manager.id = threading.Event(), "same-manager"
-        manager.catalog, manager.monitors = FakeCatalog(), {}
+        manager.catalog, manager.monitors, manager.monitor_states = FakeCatalog(), {}, {}
         row = {"actual": "running"}
         manager.record = lambda instance: row
         client = FakeClient(failures)
