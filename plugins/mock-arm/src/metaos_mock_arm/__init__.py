@@ -86,6 +86,8 @@ class MockArm:
             return {"stopped": True, "reason": reason, "positions": list(self.positions)}
 
     def close(self):
+        if self.config.get("close_delay_s"):
+            time.sleep(self.config["close_delay_s"])
         with self.lock:
             self.stop("component_closed")
             self.closed = True
@@ -100,6 +102,8 @@ class Provider:
             "state_age_s": {"type": "number", "minimum": 0, "maximum": 60},
             "failure_step": {"type": "integer", "minimum": 1},
             "stop_unconfirmed": {"type": "boolean"},
+            "close_delay_s": {"type": "number", "minimum": 0, "maximum": 30},
+            "open_delay_s": {"type": "number", "minimum": 0, "maximum": 30},
             "tick_delay_s": {"type": "number", "minimum": 0, "maximum": 30}},
         },
     )
@@ -124,6 +128,8 @@ class Provider:
 
     def open(self, prepared, context):
         self.prepare(prepared.plan, context)
+        if prepared.plan.config.get("open_delay_s"):
+            time.sleep(prepared.plan.config["open_delay_s"])
         arm = MockArm(prepared.plan.config)
         return ComponentHandle(self.descriptor.id, arm, cleanup=arm.close)
 

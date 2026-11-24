@@ -12,6 +12,7 @@ from urllib.error import HTTPError
 from urllib.request import ProxyHandler, Request, build_opener
 
 from metaos_contracts import CommandRequest, LeaseReference, LeaseRequest, SystemError
+from metaos_contracts.lifecycle import Deadline, Lifecycle, timeout_for
 
 from .composition import load_spec, open_system, resolve
 from .gateway import Gateway
@@ -41,7 +42,7 @@ class WorkerClient:
             data=json.dumps({"method": method, "arguments": arguments}, allow_nan=False).encode(),
             headers={"Authorization": "Bearer " + self.token, "Content-Type": "application/json"})
         try:
-            with build_opener(ProxyHandler({})).open(request, timeout=self.timeout) as response:
+            with build_opener(ProxyHandler({})).open(request, timeout=timeout_for(self.timeout)) as response:
                 return json.load(response)
         except HTTPError as exc:
             data = json.load(exc)["error"]
@@ -53,8 +54,9 @@ class WorkerClient:
 class Authority:
     heartbeat_timeout_s = 1.5
 
-    def __init__(self, gateway, stopping):
+    def __init__(self, gateway, stopping, lifecycle=None):
         self.gateway, self.stopping = gateway, stopping
+        self.lifecycle = lifecycle or Lifecycle()
         self.lock = threading.RLock()
         self.heartbeat_lock = threading.RLock()
         self.manager = None
@@ -127,9 +129,13 @@ class Authority:
         if method == "history":
             return gateway.store.records()
         if method == "shutdown":
-            result = gateway.suspend("instance_stopped")
+            deadline = self.lifecycle.begin_cleanup(arguments.get("deadline_ns"))
+            gateway.cleanup_deadline = deadline
+            gateway.suspension_reason = "instance_stopped"
+            gateway.suspended.set()
             self.stopping.set()
-            return result
+            # Acknowledge shutdown initiation, not completed handle closure.
+            return {"shutdown_requested": True, "deadline_ns": deadline.expires_at_ns}
         if method == "reconcile":
             return gateway.reconcile(arguments["resource"], arguments["acknowledge"])
         if method in {"acquire", "renew", "release", "submit"}:
@@ -201,16 +207,24 @@ def main():
     if resolved.lock != json.loads((root / "system.lock.json").read_text()):
         raise SystemError("lock_changed", "Worker system differs from its reviewed content lock")
     stopping = threading.Event()
+    lifecycle = Lifecycle(settings.get("cleanup_timeout_s", 90.),
+        Deadline(settings["startup_deadline_ns"]) if "startup_deadline_ns" in settings else None)
+    def request_stop(*_):
+        lifecycle.cancelled.set()
+        lifecycle.begin_cleanup()
+        stopping.set()
     for sig in (signal.SIGINT, signal.SIGTERM):
-        signal.signal(sig, lambda *_: stopping.set())
+        signal.signal(sig, request_stop)
     (root / "runtime").mkdir(exist_ok=True)
     ready = root / "worker-ready.json"
     try:
-        with open_system(resolved, root / "runtime") as resources:
+        with open_system(resolved, root / "runtime", lifecycle=lifecycle) as resources:
+            if stopping.is_set():
+                raise SystemError("lifecycle_cancelled", "Worker startup cancelled", 503)
             if set(resources) != set(resolved.spec.resources.values()):
                 raise SystemError("resource_identity_mismatch", "Worker exports differ from reserved resource identities")
             gateway = Gateway(resources, root / "runtime")
-            authority = Authority(gateway, stopping)
+            authority = Authority(gateway, stopping, lifecycle)
             server = WorkerHTTPServer(("127.0.0.1", 0), handler_for(authority, token))
             server.daemon_threads = True
             thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
@@ -220,13 +234,15 @@ def main():
             try:
                 stopping.wait()
             finally:
+                deadline = lifecycle.begin_cleanup()
+                gateway.cleanup_deadline = deadline
                 gateway.suspended.set()
                 server.shutdown()
                 server.server_close()
                 thread.join(2)
                 authority.watchdog.join(2)
-                gateway.close()
-        atomic_json(root / "worker-shutdown.json", {"status": "closed", "identity": process_identity(), "handles_closed": True, "active_leases": 0})
+                gateway.close(deadline=deadline)
+        atomic_json(root / "worker-shutdown.json", {"status": "closed", "identity": process_identity(), "handles_closed": True, "active_leases": 0, "generation": settings["generation"]})
     finally:
         ready.unlink(missing_ok=True)
     return 0

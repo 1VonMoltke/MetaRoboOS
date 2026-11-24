@@ -9,10 +9,22 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 
 from metaos_contracts import SystemError
-from metaos_robocasa_device import RoboCasaDevice
+from metaos_robocasa_device import RoboCasaDevice, Operation
+from metaos_contracts.lifecycle import Deadline, deadline_scope, timeout_for
 
 
 class RecoveryTests(unittest.TestCase):
+    def test_operation_thread_inherits_command_deadline(self):
+        seen = []
+        with patch.object(RoboCasaDevice, "execute", lambda *args: seen.append(timeout_for(3600.))):
+            with deadline_scope(Deadline.after(2.)):
+                operation = Operation(RoboCasaDevice.__new__(RoboCasaDevice), "fixture", {})
+            self.assertTrue(operation.done.wait(1.))
+            self.assertIsNone(operation.error)
+        self.assertEqual(len(seen), 1)
+        self.assertGreater(seen[0], 0.)
+        self.assertLessEqual(seen[0], 2.)
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)

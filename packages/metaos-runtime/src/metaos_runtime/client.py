@@ -17,6 +17,7 @@ from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
 
 from metaos_contracts import SystemError, TERMINAL
+from metaos_contracts.lifecycle import Deadline, deadline_scope, timeout_for
 
 
 class OutcomeUnknown(SystemError):
@@ -40,7 +41,7 @@ class Client:
         request = Request(self.endpoint + path, data=payload, method=method,
                           headers={"Authorization": "Bearer " + self.token, "Content-Type": "application/json"})
         try:
-            with urlopen(request, timeout=self.timeout_s if timeout_s is None else timeout_s) as response:
+            with urlopen(request, timeout=timeout_for(self.timeout_s if timeout_s is None else timeout_s)) as response:
                 return json.load(response)
         except HTTPError as exc:
             error = json.load(exc)["error"]
@@ -143,12 +144,13 @@ class Client:
         return self.request("POST", "/v1/commands/" + command_id + "/cancel", {})
 
     def wait(self, command_id, timeout_s=5.0):
-        deadline = time.monotonic() + timeout_s
-        while time.monotonic() < deadline:
-            result = self.result(command_id)
+        deadline = Deadline.after(timeout_s)
+        while deadline.remaining() > 0:
+            with deadline_scope(deadline):
+                result = self.result(command_id)
             if result["status"] in TERMINAL:
                 return result
-            time.sleep(0.05)
+            time.sleep(min(0.05, deadline.remaining()))
         raise TimeoutError("Command has no terminal result; query its existing id")
 
 

@@ -17,6 +17,7 @@ from metaos_contracts import SystemError, SystemSpec, TERMINAL
 
 from .composition import fingerprint, resolve
 from .process import alive, atomic_json, process_identity, terminate
+from metaos_contracts.lifecycle import Deadline, deadline_scope
 from .native import cleanup_native
 from .worker import WorkerClient
 
@@ -82,7 +83,7 @@ class Catalog:
                 self._health.pop(row["id"], None)
             with (self.root / "manager-events.jsonl").open("a") as stream:
                 stream.write(json.dumps({"event": "instance_update", **{k: row.get(k) for k in
-                    ("id", "generation", "desired", "actual", "identity", "last_error", "updated_at_ns")}}) + "\n")
+                    ("id", "generation", "desired", "actual", "identity", "last_error", "last_stop", "updated_at_ns")}}) + "\n")
         elapsed = time.monotonic() - started
         if elapsed >= .5:
             print(json.dumps({"event": "catalog_persistence_slow", "instance_id": row["id"],
@@ -108,10 +109,15 @@ class Catalog:
 
 
 class Manager:
-    def __init__(self, root, project_root, *, worker_start_timeout_s=75.):
+    def __init__(self, root, project_root, *, worker_start_timeout_s=75., worker_cleanup_timeout_s=90., native_cleanup_timeout_s=90.):
         if (type(worker_start_timeout_s) not in (int, float) or not math.isfinite(worker_start_timeout_s)
                 or not 1 <= worker_start_timeout_s <= 3600):
             raise SystemError("invalid_request", "Worker startup timeout must be between 1 and 3600 seconds", 400)
+        for value in (worker_cleanup_timeout_s, native_cleanup_timeout_s):
+            if type(value) not in (int, float) or not math.isfinite(value) or not 1 <= value <= 3600:
+                raise SystemError("invalid_request", "Cleanup timeout must be between 1 and 3600 seconds", 400)
+        self.worker_cleanup_timeout_s = float(worker_cleanup_timeout_s)
+        self.native_cleanup_timeout_s = float(native_cleanup_timeout_s)
         self.worker_start_timeout_s = float(worker_start_timeout_s)
         self.root, self.project_root = Path(root), Path(project_root).resolve()
         self.catalog = Catalog(root)
@@ -179,6 +185,9 @@ class Manager:
 
     def start(self, instance_id, acknowledge=False):
         with self.lock:
+            startup_deadline = Deadline.after(self.worker_start_timeout_s)
+            if self.closing.is_set():
+                raise SystemError("shutting_down", "Manager is closing; no new Worker may start", 503)
             row = self.record(instance_id)
             directory = self.directory(instance_id)
             self._validate_lock(instance_id)
@@ -189,7 +198,9 @@ class Manager:
             marker = directory / "worker-process.json"
             if marker.exists() and alive(json.loads(marker.read_text()).get("identity")):
                 raise SystemError("instance_running", "Unreconciled worker process is alive")
-            cleanup_native(directory)
+            with deadline_scope(startup_deadline):
+                cleanup_native(directory)
+            startup_deadline.timeout(1.)
             ready_path = directory / "worker-ready.json"
             if ready_path.exists():
                 ready = json.loads(ready_path.read_text())
@@ -199,7 +210,9 @@ class Manager:
             row.update(generation=row["generation"] + 1, desired="running", actual="starting", last_error=None)
             self.catalog.save(row)
             atomic_json(directory / "worker-settings.json", {"project_root": str(self.project_root),
-                "instance_id": instance_id, "generation": row["generation"]})
+                "instance_id": instance_id, "generation": row["generation"],
+                "startup_deadline_ns": startup_deadline.expires_at_ns,
+                "cleanup_timeout_s": self.worker_cleanup_timeout_s})
             (directory / "worker-shutdown.json").unlink(missing_ok=True)
             log = (directory / f"worker-{row['generation']}.log").open("w")
             try:
@@ -211,11 +224,18 @@ class Manager:
             row["identity"] = process_identity(process.pid)
             self.catalog.save(row)
             try:
-                self._await_ready(instance_id, self.worker_start_timeout_s)
-                self._attach(instance_id)
+                with deadline_scope(startup_deadline):
+                    self._await_ready(instance_id, startup_deadline.remaining())
+                    self._attach(instance_id)
             except Exception:
-                terminate(row["identity"], 1)
-                cleanup_native(directory)
+                # A partially opened provider must receive the same cleanup
+                # opportunity as a ready Worker. Never replace the startup cause.
+                try:
+                    self.stop(instance_id)
+                except Exception as cleanup_error:
+                    row["startup_cleanup_error"] = {"exception": type(cleanup_error).__name__,
+                        "code": getattr(cleanup_error, "code", None)}
+                row = {**self.record(instance_id), **{k: v for k, v in row.items() if k == "startup_cleanup_error"}}
                 row.update(actual="fault", last_error="worker_start_failed")
                 self.catalog.save(row)
                 raise
@@ -225,6 +245,8 @@ class Manager:
         row, directory = self.record(instance_id), self.directory(instance_id)
         end = time.monotonic() + timeout
         while True:
+            if self.closing.is_set():
+                raise SystemError("lifecycle_cancelled", "Manager startup cancelled; cleaning owned resources", 503)
             try:
                 ready = json.loads((directory / "worker-ready.json").read_text())
                 if ready["instance_id"] == instance_id and ready["generation"] == row["generation"] and alive(ready["identity"]):
@@ -413,37 +435,56 @@ class Manager:
         return [self.get(owner, row["command_id"]) for instance_id in self.catalog.records()
                 for row in self._history(instance_id) if row["owner"] == owner]
 
-    def stop(self, instance_id):
+    def stop(self, instance_id, *, deadline=None):
         with self.lock:
             # Fence new forwarding before a potentially slow lifecycle commit.
+            overall = deadline or Deadline.after(self.worker_cleanup_timeout_s + self.native_cleanup_timeout_s + 15.)
             monitor = self.monitors.get(instance_id)
             if monitor:
                 monitor[0].set()
+            deadline = Deadline(min(overall.expires_at_ns, Deadline.after(self.worker_cleanup_timeout_s).expires_at_ns))
             row = self.record(instance_id)
             row.update(desired="stopped", actual="stopping")
             self.catalog.save(row)
             monitor = self.monitors.pop(instance_id, None)
             if monitor:
                 monitor[0].set()
-                for thread in monitor[1:]:
-                    thread.join(4)
-            confirmed = False
-            if alive(row["identity"]):
+            confirmed, errors = False, []
+            if alive(row["identity"]) and deadline.remaining() > 0:
                 try:
-                    WorkerClient(self.directory(instance_id), manager_id=self.id).call("shutdown")
+                    WorkerClient(self.directory(instance_id), manager_id=self.id,
+                        timeout=min(3., deadline.remaining())).call("shutdown", deadline_ns=deadline.expires_at_ns)
                     confirmed = True
-                except SystemError:
-                    pass
-            outcome = terminate(row["identity"], 4)
+                except (SystemError, OSError) as exc:
+                    errors.append({"stage": "shutdown_request", "exception": type(exc).__name__, "code": getattr(exc, "code", None)})
+            if monitor:
+                for thread in monitor[1:]:
+                    thread.join(min(4., deadline.remaining()))
+            outcome = terminate(row["identity"], deadline.remaining())
             process = self.processes.pop(instance_id, None)
             if process:
-                process.wait(3)
+                try:
+                    process.wait(3)
+                except subprocess.TimeoutExpired:
+                    errors.append({"stage": "worker_exit", "code": "process_exit_unconfirmed"})
             self.clients.pop(instance_id, None)
             shutdown = self.directory(instance_id) / "worker-shutdown.json"
-            clean = shutdown.exists() and json.loads(shutdown.read_text()).get("handles_closed") is True
-            native_cleanup = cleanup_native(self.directory(instance_id))
+            try:
+                marker = json.loads(shutdown.read_text())
+                clean = (bool(row["identity"]) and marker.get("handles_closed") is True and marker.get("identity") == row["identity"]
+                    and marker.get("generation") == row["generation"] and not alive(row["identity"]) and not outcome["forced"])
+            except (OSError, ValueError):
+                clean = False
+            native_cleanup = []
+            try:
+                with deadline_scope(Deadline(min(overall.expires_at_ns, Deadline.after(self.native_cleanup_timeout_s).expires_at_ns))):
+                    native_cleanup = cleanup_native(self.directory(instance_id))
+            except Exception as exc:
+                clean = False
+                errors.append({"stage": "native_cleanup", "exception": type(exc).__name__, "code": getattr(exc, "code", None)})
             row.update(actual="stopped" if clean else "fault", last_error=None if clean else "stop_unconfirmed",
-                last_stop={"requested": confirmed, "cleanup_confirmed": clean, "native_cleanup": native_cleanup, **outcome})
+                last_stop={"requested": confirmed, "cleanup_confirmed": clean, "native_cleanup": native_cleanup,
+                    "cleanup_errors": errors, "worker_deadline_ns": deadline.expires_at_ns, **outcome})
             self.catalog.save(row)
             return self.record(instance_id)
 
@@ -475,7 +516,14 @@ class Manager:
     def close(self):
         self.closing.set()
         outcomes = []
-        for instance_id in set(self.clients) | set(self.processes):
-            outcomes.append(self.stop(instance_id))
+        deadline = Deadline.after(self.worker_cleanup_timeout_s + self.native_cleanup_timeout_s + 10.)
+        # A failed resume must never terminate an unclaimed Worker. A failed
+        # stop already removed from our active set must not get another budget
+        # or another destructive cleanup attempt merely because close follows.
+        active = set(self.clients) | set(self.processes)
+        for instance_id in sorted(active):
+            outcomes.append(self.stop(instance_id, deadline=deadline))
+        outcomes.extend(row for name, row in self.catalog.records(descriptors=False).items()
+            if name not in active and row["actual"] != "stopped")
         self.catalog.db.close()
         return outcomes

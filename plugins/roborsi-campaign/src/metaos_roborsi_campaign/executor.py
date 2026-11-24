@@ -1,5 +1,6 @@
 """Run the composed outer bundle once per task; never invoke RoboRSI eval-suite."""
 import hashlib
+import math
 import os
 from pathlib import Path
 import signal
@@ -13,6 +14,28 @@ from .storage import atomic, read
 
 def sha(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def shutdown_budget(bundle):
+    """Cover the composer's reverse-order shutdown, including native recovery.
+
+    Keep the defaults aligned with metaos_local.cleanup_budget; explicit budgets
+    in the content-locked resource descriptors take precedence.
+    """
+    total = 5.
+    for alias, node in bundle["components"].items():
+        desc = node.get("descriptor", {})
+        kind = desc.get("kind", "system" if alias == bundle["system"] else
+            "application" if alias == bundle["application"] else "asset")
+        if kind == "asset":
+            continue
+        default = (desc.get("worker_cleanup_timeout_s", 90.) + desc.get("native_cleanup_timeout_s", 90.) + 15.
+            if kind == "system" else 40. if kind == "application" else 10.)
+        value = desc.get("cleanup_timeout_s", default)
+        if type(value) not in (int, float) or not math.isfinite(value) or not 0 < value <= 86400:
+            raise ValueError("Invalid composed cleanup budget")
+        total += value
+    return total
 
 
 def input_identity(config):
@@ -32,7 +55,7 @@ def input_identity(config):
         raise ValueError("Panel and native task allowlist differ")
     paths = [bundle_dir / "bundle.json", bundle_dir / "system.lock.json", panel_path, native_path,
              *(Path(config[k]) for k in ["composer", "composer_script", "verifier"])]
-    return {"bundle_fingerprint": bundle["fingerprint"], "panel": panel,
+    return {"bundle_fingerprint": bundle["fingerprint"], "panel": panel, "cleanup_timeout_s": shutdown_budget(bundle),
         "run_root": native["native_config"]["run_root"],
         "inputs": {str(p): sha(p) for p in paths}}
 
@@ -147,7 +170,7 @@ class LocalExecutor:
                     # Signal the composer, which owns and cleans its workers.
                     process.send_signal(signal.SIGTERM)
                     try:
-                        process.wait(130)
+                        process.wait(self.expected["cleanup_timeout_s"])
                     except subprocess.TimeoutExpired:
                         process.kill()
                         process.wait(5)

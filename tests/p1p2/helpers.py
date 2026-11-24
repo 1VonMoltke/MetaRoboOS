@@ -52,7 +52,8 @@ class RunningManager:
         with path.open("w") as stream:
             self.process = subprocess.Popen([sys.executable, "-I", "-B", "-m", "metaos_runtime", "manage",
                 "--spec", str(self.spec), "--root", str(self.root), "--workspace", str(self.workspace),
-                "--credentials", str(self.credentials), "--ready-file", str(self.ready_path), *( ["--resume"] if resume else [])],
+                "--credentials", str(self.credentials), "--ready-file", str(self.ready_path),
+                "--worker-cleanup-timeout", "4", "--native-cleanup-timeout", "4", *( ["--resume"] if resume else [])],
                 cwd=self.root, stdout=stream, stderr=subprocess.STDOUT, start_new_session=True)
         self.launches.append(self.process)
         def ready():

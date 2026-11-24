@@ -12,6 +12,8 @@ from threading import Event, RLock, Thread
 from jsonschema import Draft202012Validator
 from metaos_contracts import ActionValidationAPI, ArtifactAPI, CommandRequest, LeaseGrant, StateSample, SystemError, TERMINAL
 
+from metaos_contracts.lifecycle import Deadline, deadline_scope
+
 from .composition import fingerprint
 from .store import Store
 
@@ -50,6 +52,7 @@ class Gateway:
         self.suspended = Event()
         self.suspension_reason = None
         self.workers = []
+        self.cleanup_deadline = None
         for slot in self.slots.values():
             # Never reuse fencing values across clean gateway restarts.
             self.store.epoch(slot.descriptor.resource_id)
@@ -229,7 +232,13 @@ class Gateway:
     def _stop(self, slot, active, reason, status="cancelled", execution_error=None):
         diagnostics = {} if execution_error is None else {"execution_error": self._error_info(execution_error)}
         try:
-            evidence = slot.device.stop(reason)
+            # Cancellation needs its own bounded stop opportunity even when the
+            # command validity has expired. Shutdown may shorten that budget.
+            deadline = Deadline.after(10.)
+            if self.cleanup_deadline is not None:
+                deadline = Deadline(min(deadline.expires_at_ns, self.cleanup_deadline.expires_at_ns))
+            with deadline_scope(deadline, replace=True):
+                evidence = slot.device.stop(reason)
             if isinstance(evidence, dict):
                 diagnostics["stop"] = evidence
             if not isinstance(evidence, dict) or evidence.get("stopped") is not True:
@@ -258,10 +267,12 @@ class Gateway:
                         self._stop(slot, active, active.cancel_reason)
                         break
                     if operation is None:
-                        operation = slot.device.start(active.request.capability, active.request.arguments)
+                        with deadline_scope(Deadline(active.request.not_after_ns)):
+                            operation = slot.device.start(active.request.capability, active.request.arguments)
                         started = time.monotonic()
                         self._publish(active, "executing")
-                    tick = operation.tick(time.monotonic() - started)
+                    with deadline_scope(Deadline(active.request.not_after_ns)):
+                        tick = operation.tick(time.monotonic() - started)
                     if tick.done:
                         self._publish(active, "succeeded", feedback=tick.feedback,
                             result={"state": slot.device.read_state(self.clock_id).model_dump(mode="json")})
@@ -357,16 +368,19 @@ class Gateway:
                 "active_leases": sum(slot.lease is not None for slot in self.slots.values()),
                 "active_commands": [slot.active.request.command_id for slot in self.slots.values() if slot.active is not None]}
 
-    def close(self):
+    def close(self, *, deadline=None):
+        self.cleanup_deadline = deadline
         self.closing.set()
         self.watchdog.join(2.0)
         for thread in self.workers:
-            thread.join(2.0)
+            thread.join(2.0 if deadline is None else deadline.remaining())
         remaining = [t.name for t in self.workers if t.is_alive()]
+        if remaining:
+            # Do not block indefinitely on their locks or close a database that
+            # live command threads may still use. The supervisor owns escalation.
+            raise RuntimeError("Cooperative device workers did not stop")
         for slot in self.slots.values():
             with slot.lock:
                 slot.lease = None
         self.store.event("gateway_closed", live_workers=remaining, active_leases=0)
         self.store.close()
-        if remaining:
-            raise RuntimeError("Cooperative device workers did not stop")

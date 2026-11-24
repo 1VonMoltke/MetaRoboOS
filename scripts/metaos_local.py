@@ -13,6 +13,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.request
 from pathlib import Path
@@ -219,6 +220,13 @@ def compose(spec_path, resources):
         startup = float(desc.get("startup_timeout_s", 300.))
         if not math.isfinite(startup) or not 0 < startup <= 86400:
             raise ValueError("Invalid service startup timeout")
+        if desc["kind"] == "system":
+            for key in ("worker_cleanup_timeout_s", "native_cleanup_timeout_s"):
+                value = desc.get(key, 90.)
+                if type(value) not in (int, float) or not math.isfinite(value) or not 1 <= value <= 3600:
+                    raise ValueError("Invalid system cleanup budget: " + key)
+        if desc["kind"] != "asset":
+            cleanup_budget(desc)
     return {"api": BUNDLE_API, "spec": spec, "components": nodes, "order": order,
         "system": systems[0], "application": apps[0]}
 
@@ -378,6 +386,16 @@ def proc_identity(pid):
         return None
 
 
+def cleanup_budget(desc):
+    kind = desc["kind"]
+    minimum = (float(desc.get("worker_cleanup_timeout_s", 90.)) +
+               float(desc.get("native_cleanup_timeout_s", 90.)) + 15.) if kind == "system" else 0.
+    value = desc.get("cleanup_timeout_s", minimum if kind == "system" else 40. if kind == "application" else 10.)
+    if type(value) not in (int, float) or not math.isfinite(value) or not 0 < value <= 86400 or value < minimum:
+        raise ValueError("Cleanup budget must cover the owned worker, native recovery and supervisor margin")
+    return float(value)
+
+
 def run(directory, output, timeout):
     bundle = verify(directory)
     if not 0 < timeout <= 86400:
@@ -396,6 +414,16 @@ def run(directory, output, timeout):
     report = {"status": "starting", "bundle_fingerprint": bundle["fingerprint"], "model_inference": "not_asserted",
         "output": str(output), "processes": [], "cleanup": []}
     end = time.monotonic() + timeout
+    cancelled = threading.Event()
+    previous_signals = {}
+    if threading.current_thread() is threading.main_thread():
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            previous_signals[sig] = signal.signal(sig, lambda *_: cancelled.set())
+    def check_running():
+        if cancelled.is_set():
+            raise KeyboardInterrupt
+        if time.monotonic() >= end:
+            raise TimeoutError("Experiment timed out")
     def start(alias, command, env):
         stream = (output / (alias + ".log")).open("w")
         streams.append(stream)
@@ -408,6 +436,7 @@ def run(directory, output, timeout):
     def wait_ready(process, probe, budget):
         deadline = min(end, time.monotonic() + budget)
         while time.monotonic() < deadline:
+            check_running()
             if process.poll() is not None:
                 raise RuntimeError("A required service exited before readiness; inspect its log")
             try:
@@ -419,6 +448,7 @@ def run(directory, output, timeout):
         raise TimeoutError("Service readiness timed out")
     try:
         for alias in bundle["order"]:
+            check_running()
             node, desc = bundle["components"][alias], bundle["components"][alias]["descriptor"]
             kind = desc["kind"]
             if kind == "asset":
@@ -439,6 +469,8 @@ def run(directory, output, timeout):
                     # Leave a margin for manager boot/attach. The worker budget
                     # must not be silently clipped by the old 75-second limit.
                     command += ["--worker-start-timeout", str(min(3600., max(1., startup_budget - 15.)))]
+                command += ["--worker-cleanup-timeout", str(desc.get("worker_cleanup_timeout_s", 90.)),
+                    "--native-cleanup-timeout", str(desc.get("native_cleanup_timeout_s", 90.))]
                 process = start(alias, command, env)
                 wait_ready(process, lambda: ready.is_file(), startup_budget)
                 if read(output / "managed/instances/main/system.lock.json") != bundle["system_plan"]["lock"]:
@@ -461,8 +493,7 @@ def run(directory, output, timeout):
                 report["status"] = "running"
                 write(output / "run.json", report)
                 while process.poll() is None:
-                    if time.monotonic() >= end:
-                        raise TimeoutError("Experiment timed out")
+                    check_running()
                     if any(p.poll() is not None for n, p, _ in processes if n != alias):
                         raise RuntimeError("A required service exited during the experiment")
                     time.sleep(.05)
@@ -484,8 +515,7 @@ def run(directory, output, timeout):
                 except ProcessLookupError:
                     pass
                 try:
-                    kind = bundle["components"][alias]["descriptor"]["kind"]
-                    process.wait(40 if kind in {"system", "application"} else 10)
+                    process.wait(cleanup_budget(bundle["components"][alias]["descriptor"]))
                 except subprocess.TimeoutExpired:
                     forced = True
                     if proc_identity(process.pid) == tuple(identity) and os.getpgid(process.pid) == process.pid:
@@ -500,6 +530,8 @@ def run(directory, output, timeout):
             report["status"] = "cleanup_unconfirmed"
         for stream in streams:
             stream.close()
+        for sig, callback in previous_signals.items():
+            signal.signal(sig, callback)
         write(output / "run.json", report)
     return {"status": report["status"], "output": str(output), "cleanup_confirmed": report["cleanup_confirmed"],
         "model_inference": "not_asserted"}

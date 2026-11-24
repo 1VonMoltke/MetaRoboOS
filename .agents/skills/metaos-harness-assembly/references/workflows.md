@@ -2,6 +2,8 @@
 
 所有命令从仓库根目录执行。路径/解释器由本机实际安装决定，下面使用变量的地方需先设置；不要把其他机器的绝对路径当作产品默认值。
 
+生命周期预算见 [预算与清理确认](../../../../docs/lifecycle-budgets.md)：system 的 `worker_cleanup_timeout_s`、`native_cleanup_timeout_s` 和外层 `cleanup_timeout_s` 必须相容。预算冻结到 Bundle/manager-config；续跑不改旧预算。shutdown 请求接受不代表清理完成，核对同一 Worker 身份及 generation 的关闭证据。
+
 ## A. CPU Mock：外层工作区入门与装配验证
 
 条件：`evidence/p1p2-latest.json` 的 artifacts 指向仍存在的已安装 OS 环境。缺失时先按 [本地装配文档](../../../../docs/local-composition.md) 安装已有发行包或手工登记资源池；`init` 不会安装环境。

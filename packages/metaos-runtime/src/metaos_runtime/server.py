@@ -14,6 +14,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from pydantic import ValidationError
 from metaos_contracts import CommandRequest, LeaseReference, LeaseRequest, SystemError
+from metaos_contracts.lifecycle import Lifecycle
 
 from .composition import open_system, resolve
 from .gateway import Gateway
@@ -183,7 +184,8 @@ def handler_for(gateway, credentials):
     return Handler
 
 
-def serve(spec, *, root, workspace, credentials, ready_file, lock=None, port=0):
+def serve(spec, *, root, workspace, credentials, ready_file, lock=None, port=0, cleanup_timeout_s=90.):
+    lifecycle = Lifecycle(cleanup_timeout_s)
     resolved = resolve(spec, root)
     if lock is not None and json.loads(Path(lock).read_text()) != resolved.lock:
         raise SystemError("lock_changed", "System differs from the reviewed content lock")
@@ -195,10 +197,14 @@ def serve(spec, *, root, workspace, credentials, ready_file, lock=None, port=0):
     workspace.mkdir(parents=True, exist_ok=False)
     (workspace / "system.lock.json").write_text(json.dumps(resolved.lock, indent=2) + "\n")
     stopping = threading.Event()
-    previous = {sig: signal.signal(sig, lambda *_: stopping.set()) for sig in (signal.SIGTERM, signal.SIGINT)}
+    def request_stop(*_):
+        lifecycle.cancelled.set()
+        lifecycle.begin_cleanup()
+        stopping.set()
+    previous = {sig: signal.signal(sig, request_stop) for sig in (signal.SIGTERM, signal.SIGINT)}
     ready_owned = False
     try:
-        with open_system(resolved, workspace) as resources:
+        with open_system(resolved, workspace, lifecycle=lifecycle) as resources:
             gateway = Gateway(resources, workspace)
             server = None
             worker = None
@@ -222,7 +228,7 @@ def serve(spec, *, root, workspace, credentials, ready_file, lock=None, port=0):
                     server.server_close()
                 if worker is not None:
                     worker.join(2.0)
-                gateway.close()
+                gateway.close(deadline=lifecycle.begin_cleanup())
         (workspace / "shutdown.json").write_text(json.dumps({"status": "closed", "handles_closed": True,
                                                            "active_leases": 0, "pid": os.getpid()}) + "\n")
     finally:
@@ -233,7 +239,7 @@ def serve(spec, *, root, workspace, credentials, ready_file, lock=None, port=0):
 
 
 def manage(*, spec_path, root, workspace, credentials, ready_file, resume=False, instance_id="main", port=0,
-           worker_start_timeout_s=None):
+           worker_start_timeout_s=None, worker_cleanup_timeout_s=None, native_cleanup_timeout_s=None):
     from .composition import load_spec
     from .manager import Manager
     from .process import WorkspaceLock, alive, atomic_json, process_identity
@@ -254,13 +260,21 @@ def manage(*, spec_path, root, workspace, credentials, ready_file, resume=False,
             if worker_start_timeout_s is not None and worker_start_timeout_s != original_timeout:
                 raise SystemError("startup_timeout_changed", "Resume must retain the reviewed worker startup timeout", 400)
             worker_start_timeout_s = original_timeout
+            for key, value in (("worker_cleanup_timeout_s", worker_cleanup_timeout_s), ("native_cleanup_timeout_s", native_cleanup_timeout_s)):
+                if value is not None and value != settings.get(key, 90.):
+                    raise SystemError("cleanup_timeout_changed", "Resume must retain reviewed cleanup budgets", 400)
+            worker_cleanup_timeout_s = settings.get("worker_cleanup_timeout_s", 90.)
+            native_cleanup_timeout_s = settings.get("native_cleanup_timeout_s", 90.)
         else:
             if spec_path is None:
                 raise SystemError("spec_required", "A new manager requires --spec", 400)
             project_root = Path(root or Path.cwd()).resolve()
             worker_start_timeout_s = 75. if worker_start_timeout_s is None else worker_start_timeout_s
+            worker_cleanup_timeout_s = 90. if worker_cleanup_timeout_s is None else worker_cleanup_timeout_s
+            native_cleanup_timeout_s = 90. if native_cleanup_timeout_s is None else native_cleanup_timeout_s
             atomic_json(workspace / "manager-config.json", {"project_root": str(project_root), "api": "metaos.manager/v1",
-                "worker_start_timeout_s": worker_start_timeout_s})
+                "worker_start_timeout_s": worker_start_timeout_s, "worker_cleanup_timeout_s": worker_cleanup_timeout_s,
+                "native_cleanup_timeout_s": native_cleanup_timeout_s})
         ready_file = Path(ready_file).absolute()
         if ready_file.exists() or ready_file.is_symlink():
             try:
@@ -271,9 +285,13 @@ def manage(*, spec_path, root, workspace, credentials, ready_file, resume=False,
             if not resume or stale.get("manager_id") != old_process.get("manager_id") or stale.get("workspace") != str(workspace) or alive(old_process.get("identity")):
                 raise SystemError("ready_file_exists", "Refusing to overwrite an unrelated or live ready file")
             ready_file.unlink()
-        manager = Manager(workspace, project_root, worker_start_timeout_s=worker_start_timeout_s)
+        manager = Manager(workspace, project_root, worker_start_timeout_s=worker_start_timeout_s,
+            worker_cleanup_timeout_s=worker_cleanup_timeout_s, native_cleanup_timeout_s=native_cleanup_timeout_s)
         stopping = threading.Event()
-        previous = {sig: signal.signal(sig, lambda *_: stopping.set()) for sig in (signal.SIGINT, signal.SIGTERM)}
+        def request_stop(*_):
+            manager.closing.set()
+            stopping.set()
+        previous = {sig: signal.signal(sig, request_stop) for sig in (signal.SIGINT, signal.SIGTERM)}
         server, worker, owned = None, None, False
         try:
             if resume:

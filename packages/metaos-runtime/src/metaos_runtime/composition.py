@@ -13,6 +13,7 @@ import yaml
 from jsonschema import Draft202012Validator
 from packaging.specifiers import SpecifierSet
 from metaos_contracts import DeviceAPI, SystemError, SystemSpec
+from metaos_contracts.lifecycle import Lifecycle, deadline_scope, lifecycle_scope, timeout_for
 from roborsi.contracts import ComponentContext, ComponentDescriptor, ComponentHandle, ComponentPlan, PreparedComponent
 from roborsi.contracts.business import require_capability
 
@@ -183,26 +184,31 @@ def resolve(spec, root, registry=None):
 
 
 @contextmanager
-def open_system(resolved, workspace):
+def open_system(resolved, workspace, *, lifecycle=None):
     if resolve(resolved.spec, resolved.root).lock != resolved.lock:
         raise SystemError("lock_changed", "System inputs changed since planning")
-    with ExitStack() as stack:
+    lifecycle = lifecycle or Lifecycle()
+    stack = ExitStack()
+    try:
         handles, resources = {}, {}
-        for name in resolved.order:
-            node, plan = resolved.spec.components[name], resolved.plans[name]
-            context = ComponentContext(Path(workspace) / "components" / name, root=resolved.root,
-                                       bindings={port: handles[target] for port, target in node.bindings.items()})
-            provider = resolved.registry.provider(node.component, node.version)
-            plan.verify_inputs()
-            prepared = provider.prepare(plan, context)
-            if not isinstance(prepared, PreparedComponent) or prepared.plan != plan:
-                raise SystemError("invalid_prepared", "Provider changed its plan during prepare")
-            handle = provider.open(prepared, context)
-            if not isinstance(handle, ComponentHandle) or handle.component_id != node.component:
-                if isinstance(handle, ComponentHandle):
-                    handle.close()
-                raise SystemError("invalid_handle", "Provider returned an invalid handle")
-            handles[name] = stack.enter_context(handle)
+        with lifecycle_scope(lifecycle), deadline_scope(lifecycle.startup_deadline):
+            for name in resolved.order:
+                node, plan = resolved.spec.components[name], resolved.plans[name]
+                context = ComponentContext(Path(workspace) / "components" / name, root=resolved.root,
+                                           bindings={port: handles[target] for port, target in node.bindings.items()})
+                provider = resolved.registry.provider(node.component, node.version)
+                plan.verify_inputs()
+                timeout_for(3600.)
+                prepared = provider.prepare(plan, context)
+                if not isinstance(prepared, PreparedComponent) or prepared.plan != plan:
+                    raise SystemError("invalid_prepared", "Provider changed its plan during prepare")
+                handle = provider.open(prepared, context)
+                if not isinstance(handle, ComponentHandle) or handle.component_id != node.component:
+                    if isinstance(handle, ComponentHandle):
+                        handle.close()
+                    raise SystemError("invalid_handle", "Provider returned an invalid handle")
+                handles[name] = stack.enter_context(handle)
+                timeout_for(3600.)
         domains = set()
         for alias in resolved.spec.exports:
             value = handles[alias].value
@@ -217,3 +223,6 @@ def open_system(resolved, workspace):
             domains.add(domain)
             resources[descriptor.resource_id] = value
         yield resources
+    finally:
+        with deadline_scope(lifecycle.begin_cleanup(), replace=True):
+            stack.close()

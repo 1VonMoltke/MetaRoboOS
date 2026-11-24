@@ -7,6 +7,7 @@ import subprocess
 from pathlib import Path
 
 from metaos_contracts import SystemError
+from metaos_contracts.lifecycle import timeout_for
 
 from .process import atomic_json
 
@@ -27,19 +28,33 @@ def cleanup_native(directory):
             if not host.startswith("unix:///"):
                 raise SystemError("native_identity_changed", "Native Docker transport is invalid", 503)
             env["DOCKER_HOST"] = host
-        def docker(*args):
-            result = subprocess.run(["docker", *args], env=env, capture_output=True, text=True, timeout=30)
+        def docker(*args, allow_missing=False):
+            try:
+                result = subprocess.run(["docker", *args], env=env, capture_output=True, text=True,
+                    timeout=timeout_for(60 if args[0] == "rm" else 15))
+            except subprocess.TimeoutExpired:
+                raise SystemError("native_cleanup_timeout", "Owned native cleanup timed out; reconcile the same container", 503) from None
             if result.returncode:
+                if allow_missing and ("No such object:" in result.stderr or "No such container:" in result.stderr):
+                    return None
                 raise SystemError("native_cleanup_failed", "Owned native cleanup failed; keep resource quarantined", 503)
             return result.stdout
-        ids = docker("ps", "-aq", "--no-trunc", "--filter", "name=^/" + name + "$").strip()
-        if ids:
-            details = json.loads(docker("inspect", name))[0]
-            if (details["Config"].get("Labels", {}).get("metaos.owner") != owner or details["Image"] != image
-                    or row.get("container_id") not in {None, details["Id"]}):
+        raw = docker("inspect", name, allow_missing=True)
+        present = raw is not None
+        if present:
+            details = json.loads(raw)[0]
+            if (details.get("Name") != "/" + name or details["Config"].get("Labels", {}).get("metaos.owner") != owner
+                    or details["Image"] != image or row.get("container_id") not in {None, details["Id"]}):
                 raise SystemError("native_identity_changed", "Refusing to remove a native container with different ownership", 503)
-            docker("rm", "--force", details["Id"])
-        row["cleanup"] = {"container_absent": True, "removed_after_worker_exit": bool(ids),
+            try:
+                docker("rm", "--force", details["Id"])
+            except SystemError as exc:
+                if exc.code != "native_cleanup_timeout":
+                    raise
+                # A lost remove reply is resolved by observation, never another rm.
+            if docker("inspect", name, allow_missing=True) is not None:
+                raise SystemError("native_cleanup_unconfirmed", "Owned native container absence was not confirmed", 503)
+        row["cleanup"] = {"container_absent": True, "removed_after_worker_exit": present,
             "physical_stop_confirmation": False}
         atomic_json(path, row)
         (path.parent / "native.env").unlink(missing_ok=True)

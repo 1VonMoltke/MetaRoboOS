@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+import yaml
 
 
 ROOT = Path(__file__).absolute().parents[2]
@@ -81,6 +82,33 @@ class LocalCompositionTests(unittest.TestCase):
         self.assertNotEqual(resumed.returncode, 0)
         self.assertIn("startup_timeout_changed", resumed.stderr)
         self.assertFalse((self.root / "resume-ready.json").exists())
+
+    def test_cleanup_budget_covers_slow_handle_and_cannot_change_on_resume(self):
+        self.change("mock", lambda row: row.update(worker_cleanup_timeout_s=8., native_cleanup_timeout_s=4.))
+        spec_path = self.pool / "mock/system.yaml"
+        system = yaml.safe_load(spec_path.read_text())
+        system["components"]["arm"]["config"]["close_delay_s"] = 5.
+        local.write(spec_path, system)
+        self.app("pass\n")
+        self.build()
+        result = local.run(self.bundle, self.root / "run", 30)
+        self.assertEqual(result["status"], "application_completed")
+        self.assert_closed(result)
+        settings = local.read(self.root / "run/managed/manager-config.json")
+        self.assertEqual(settings["worker_cleanup_timeout_s"], 8.)
+        self.assertEqual(settings["native_cleanup_timeout_s"], 4.)
+        python = local.read(self.pool / "mock/resource.json")["paths"]["python"]["path"]
+        resumed = subprocess.run([python, "-I", "-B", "-m", "metaos_runtime", "manage", "--resume",
+            "--workspace", str(self.root / "run/managed"), "--credentials", str(self.root / "run/credentials.json"),
+            "--ready-file", str(self.root / "resume-ready.json"), "--worker-cleanup-timeout", "7"],
+            capture_output=True, text=True, timeout=10)
+        self.assertNotEqual(resumed.returncode, 0)
+        self.assertIn("cleanup_timeout_changed", resumed.stderr)
+
+    def test_outer_cleanup_budget_cannot_undercut_worker_and_native_cleanup(self):
+        self.change("mock", lambda row: row.update(cleanup_timeout_s=40.))
+        with self.assertRaisesRegex(ValueError, "Cleanup budget"):
+            local.compose(self.spec, self.pool)
 
     def test_content_drift_rejected_before_run_is_created(self):
         self.app("print('first')\n")

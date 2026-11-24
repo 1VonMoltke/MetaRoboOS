@@ -18,7 +18,10 @@ class StartupBudgetTests(unittest.TestCase):
                 with patch.object(manager, "_await_ready", wraps=manager._await_ready) as wait:
                     row = manager.register("main", SystemSpec.model_validate_json(json.dumps(spec())))
                     self.assertEqual(row["actual"], "running")
-                    wait.assert_called_once_with("main", 180.)
+                    wait.assert_called_once()
+                    self.assertEqual(wait.call_args.args[0], "main")
+                    self.assertGreater(wait.call_args.args[1], 170.)
+                    self.assertLessEqual(wait.call_args.args[1], 180.)
             finally:
                 manager.close()
 

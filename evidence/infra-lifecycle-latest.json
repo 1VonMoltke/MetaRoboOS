@@ -1,0 +1,23 @@
+{
+  "created_at": "2026-11-24T07:42:55.733283+00:00",
+  "status": "passed",
+  "phase": "P0-1 lifecycle budgets",
+  "total_passed": 159,
+  "groups": {
+    "p0": 40,
+    "p1p2": 44,
+    "device": 19,
+    "harness": 21,
+    "local": 15,
+    "campaign": 19,
+    "docker": 1
+  },
+  "artifacts": {
+    "summary": "/data3/xzx/MetaRoboOS/work/infra-lifecycle-final-20261124/validation-summary.json",
+    "source_verification": "/data3/xzx/MetaRoboOS/work/infra-lifecycle-final-20261124/installed-source-verification.json",
+    "contract": "/data3/xzx/MetaRoboOS/docs/lifecycle-budgets.md",
+    "progress": "/data3/xzx/MetaRoboOS/docs/infra-improvement-progress.md"
+  },
+  "summary_sha256": "e78839513cb2bb72198dc4107c572c5400a1bb5e9aa0eaa3fc19c496742b9d18",
+  "gpu_evaluation": false
+}

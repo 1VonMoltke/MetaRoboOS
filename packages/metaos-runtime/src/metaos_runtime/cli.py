@@ -28,6 +28,7 @@ def main(argv=None):
     serve.add_argument("--credentials", type=Path, required=True)
     serve.add_argument("--ready-file", type=Path, required=True)
     serve.add_argument("--port", type=int, default=0)
+    serve.add_argument("--cleanup-timeout", type=float, default=90.)
     managed = commands.add_parser("manage")
     managed.add_argument("--spec", type=Path)
     managed.add_argument("--root", type=Path)
@@ -38,6 +39,8 @@ def main(argv=None):
     managed.add_argument("--resume", action="store_true")
     managed.add_argument("--port", type=int, default=0)
     managed.add_argument("--worker-start-timeout", type=float, default=None)
+    managed.add_argument("--worker-cleanup-timeout", type=float, default=None)
+    managed.add_argument("--native-cleanup-timeout", type=float, default=None)
     bundle = commands.add_parser("bundle")
     sub = bundle.add_subparsers(dest="operation", required=True)
     export = sub.add_parser("export")
@@ -96,12 +99,13 @@ def main(argv=None):
             from .server import manage
             manage(spec_path=args.spec, root=args.root, workspace=args.workspace, credentials=args.credentials,
                 ready_file=args.ready_file, resume=args.resume, instance_id=args.instance_id, port=args.port,
-                worker_start_timeout_s=args.worker_start_timeout)
+                worker_start_timeout_s=args.worker_start_timeout, worker_cleanup_timeout_s=args.worker_cleanup_timeout,
+                native_cleanup_timeout_s=args.native_cleanup_timeout)
             return 0
         elif args.command == "serve":
             from .server import serve
             serve(load_spec(args.spec), root=args.root, workspace=args.workspace, credentials=args.credentials,
-                  ready_file=args.ready_file, lock=args.lock, port=args.port)
+                  ready_file=args.ready_file, lock=args.lock, port=args.port, cleanup_timeout_s=args.cleanup_timeout)
             return 0
         elif args.command == "bundle":
             from .bundle import export, verify

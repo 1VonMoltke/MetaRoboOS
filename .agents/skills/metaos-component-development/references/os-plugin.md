@@ -61,3 +61,5 @@ resources: {device: robots/my-device}
 设备验证参考 [P0 测试](../../../../tests/p0/test_system.py)、[组合测试](../../../../tests/p0/test_composition.py)；Adapter 还需覆盖语义不兼容与控制域重复导出。独立进程/故障语义参考 [P1/P2 测试](../../../../tests/p1p2/test_semantics.py)。
 
 需要运行时按 [组装运行](../../metaos-harness-assembly/SKILL.md) 创建新工作区；优先 CPU Mock 的 Manager/Worker 验证，再执行任务确实需要的真实设备或仿真检查。
+
+外部 I/O 使用 `metaos_contracts.lifecycle.timeout_for()` 限制剩余等待；异步线程显式复制 context。部分打开失败时用 `cleanup_scope()` 切换到共享清理预算并保留首错。详见 [生命周期预算](../../../../docs/lifecycle-budgets.md)；旧插件不会自动获得对任意阻塞调用的抢占能力。

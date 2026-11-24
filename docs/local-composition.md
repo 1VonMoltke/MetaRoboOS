@@ -1,5 +1,7 @@
 # 本地资源池装配与运行
 
+启动、停止预算字段及确认规则见 [生命周期预算](lifecycle-budgets.md)。system 外层清理预算必须覆盖 Worker、原生资源回收和 supervisor 余量；`--resume` 保留原预算。
+
 RoboCasa365 的独立资源池生成与相同 `plan/build/verify/run` 接口见 [RoboCasa 接入](robocasa-integration.md)。本次仅完成协议与构建验证，尚未运行真实 RoboCasa 任务。
 
 更新日期：2026-11-06。入口：项目根目录的 `./metaos-local`，只依赖 Python 3.10+ 标准库，使用 Linux 进程管理。

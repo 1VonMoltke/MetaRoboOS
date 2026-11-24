@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from contextvars import copy_context
 import os
 import secrets
 import socket
@@ -16,6 +17,7 @@ from urllib.parse import quote
 from urllib.request import ProxyHandler, Request, build_opener
 
 from jsonschema import Draft202012Validator
+from metaos_contracts.lifecycle import cleanup_scope, timeout_for
 from metaos_contracts import CapabilityDescriptor, ResourceDescriptor, StateSample, SystemError, TickResult
 from roborsi.contracts import Capability, ComponentDescriptor, ComponentHandle, ComponentPlan, PreparedComponent
 
@@ -31,7 +33,7 @@ class Operation:
         self.device, self.capability = device, capability
         self.done = threading.Event()
         self.error = None
-        self.thread = threading.Thread(target=self.execute, args=(arguments,), daemon=True)
+        self.thread = threading.Thread(target=copy_context().run, args=(self.execute, arguments), daemon=True)
         self.thread.start()
 
     def execute(self, arguments):
@@ -83,7 +85,12 @@ class RoboCasaDevice:
             self.health_thread = threading.Thread(target=self.watch_health, daemon=True)
             self.health_thread.start()
         except Exception:
-            self.remove_container()
+            try:
+                with cleanup_scope():
+                    self.remove_container()
+            except Exception as cleanup_error:
+                self.diagnostic("partial_open_cleanup_failed", error_type=type(cleanup_error).__name__,
+                    error_code=getattr(cleanup_error, "code", None))
             raise
 
     def docker(self, *arguments, timeout=None, allow_missing=False):
@@ -94,7 +101,7 @@ class RoboCasaDevice:
             env["DOCKER_HOST"] = self.config["docker_host"]
         started = time.monotonic()
         try:
-            result = subprocess.run(["docker", *map(str, arguments)], env=env, capture_output=True, text=True, timeout=timeout)
+            result = subprocess.run(["docker", *map(str, arguments)], env=env, capture_output=True, text=True, timeout=timeout_for(timeout))
         except subprocess.TimeoutExpired:
             self.diagnostic("docker_timeout", operation=arguments[0], timeout_s=timeout,
                 elapsed_s=time.monotonic() - started)
@@ -123,7 +130,7 @@ class RoboCasaDevice:
     def reconcile_launch(self, timeout_s=45):
         # A timed-out CLI can leave an accepted daemon-side create/start. Query
         # the same owned identity; never replay docker run or start a second one.
-        end = time.monotonic() + timeout_s
+        end = time.monotonic() + timeout_for(timeout_s)
         while time.monotonic() < end:
             try:
                 details = self.owned_container(timeout=min(15, max(.01, end - time.monotonic())))
@@ -199,7 +206,7 @@ class RoboCasaDevice:
                 raise
             journal["container_id"] = self.reconcile_launch()
         self.journal(journal)
-        end = time.monotonic() + 45
+        end = time.monotonic() + timeout_for(45)
         while True:
             try:
                 self.request("GET", "/v1/health", timeout=1)
@@ -222,10 +229,10 @@ class RoboCasaDevice:
                 env["DOCKER_HOST"] = self.config["docker_host"]
             try:
                 captured = subprocess.run(["docker", "logs", self.container["name"]],
-                    env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=5)
+                    env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=timeout_for(5))
                 if captured.returncode == 0:
                     (self.workspace / "native-container.log").write_text(captured.stdout)
-            except (OSError, subprocess.TimeoutExpired) as exc:
+            except (OSError, subprocess.TimeoutExpired, SystemError) as exc:
                 self.diagnostic("docker_log_capture_failed", error_type=type(exc).__name__)
             try:
                 self.docker("rm", "--force", details["Id"])
@@ -246,7 +253,7 @@ class RoboCasaDevice:
             data=None if body is None else json.dumps(body, allow_nan=False).encode(),
             headers={"Authorization": "Bearer " + self.native_token, "Content-Type": "application/json"})
         try:
-            with build_opener(ProxyHandler({})).open(request, timeout=timeout) as reply:
+            with build_opener(ProxyHandler({})).open(request, timeout=timeout_for(timeout)) as reply:
                 data = reply.read(256 * 1024 * 1024 + 1)
                 if len(data) > 256 * 1024 * 1024:
                     raise SystemError("artifact_too_large", "Native reply exceeds supported size", 503)
@@ -438,7 +445,7 @@ class RoboCasaDevice:
         if self.episode_id is None:
             return {"stopped": True, "reason": reason, "episode_id": None}
         self.request("POST", self.episode_path() + "/cancel", {}, timeout=3)
-        end = time.monotonic() + 3
+        end = time.monotonic() + timeout_for(3)
         while True:
             state = self.request("GET", self.episode_path(), timeout=1)
             if state["state"] in {"cancelled", "closed", "completed", "failed"}:
@@ -455,7 +462,7 @@ class RoboCasaDevice:
                 return {"stopped": False, "reason": reason, "episode_id": self.episode_id}
             time.sleep(.03)
         operation = self.operation
-        if operation and operation.thread is not threading.current_thread() and not operation.done.wait(1):
+        if operation and operation.thread is not threading.current_thread() and not operation.done.wait(timeout_for(1)):
             return {"stopped": False, "reason": reason, "episode_id": self.episode_id}
         with self.lock:
             self.ended = True
@@ -466,7 +473,7 @@ class RoboCasaDevice:
     def close(self):
         self.stopping.set()
         if hasattr(self, "health_thread"):
-            self.health_thread.join(2)
+            self.health_thread.join(timeout_for(2))
         try:
             if self.episode_id is not None:
                 self.stop("component_closed")

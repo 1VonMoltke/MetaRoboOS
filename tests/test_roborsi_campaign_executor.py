@@ -99,6 +99,24 @@ out.write_text(json.dumps({'verified':True,'task':panel['tasks'][index],'seed':p
         self.assertIsNotNone(processes[0].poll())
         self.assertEqual(interrupted.exception.result["reason"], "OSError")
 
+    def test_interruption_allows_the_composer_its_declared_cleanup_budget(self):
+        document = json.loads((self.bundle / "bundle.json").read_text())
+        document["components"]["system"]["descriptor"] = {"kind": "system", "cleanup_timeout_s": 500.}
+        document["components"]["harness"]["descriptor"]["cleanup_timeout_s"] = 60.
+        document["fingerprint"] = digest({k: v for k, v in document.items() if k != "fingerprint"})
+        (self.bundle / "bundle.json").write_text(json.dumps(document))
+        executor = LocalExecutor(self.config, {}, {})
+        with (self.root / "campaign.lock").open('a+') as lock:
+            with patch('metaos_roborsi_campaign.executor.subprocess.Popen') as spawn:
+                process = spawn.return_value
+                process.pid = 12345
+                process.poll.return_value = None
+                process.wait.side_effect = [KeyboardInterrupt(), 0]
+                with self.assertRaises(EpisodeCancelled):
+                    executor.execute(0, self.root/'runs/attempt/run', lock_fd=lock.fileno())
+                process.wait.assert_any_call(565.)
+                process.kill.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()
