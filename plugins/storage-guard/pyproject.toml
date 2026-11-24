@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=67", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "metaos-storage"
+version = "0.1.0"
+description = "Storage admission, independent runtime probes and local artifact archives"
+requires-python = ">=3.10,<3.13"
+dependencies = ["metaos-runtime>=0.2,<0.3", "metaos-diagnostics==0.1.0"]
+
+[project.scripts]
+metaos-storage = "metaos_storage.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

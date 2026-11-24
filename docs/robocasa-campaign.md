@@ -58,7 +58,7 @@ campaign-output/
 
 安装后的命令分别为 `metaos-robocasa-campaign`（构建辅助入口）和 `metaos-attempt-campaign`（通用 plan/build/verify/run）。`--count` 是 panel 前 N 条或 `all`；`--timeout` 默认 14400 秒，是 composer 的运行预算，原生内部时限仍受模板/原生协议约束。通用编排器另支持固定 seed 的随机选取，见 [attempt 契约](campaign-attempts.md)。
 
-prepare/build/verify 不启动 episode。运行前 preflight 核对模板字节、OS 生命周期接口、必需凭据和原生 Agent 配置指纹。模板可先用 [连接模块](model-connection.md) 的 `attach-robocasa` 派生：共享端点或自有 SSH 的 readiness 先于 OS 启动，声明必须匹配原生模型和端点，preflight 进一步核对解析后的 Agent 配置。未接入该模块的既有模板保持原行为。磁盘准入尚待实现；不会重启共享模型服务。
+prepare/build/verify 不启动 episode。运行前 preflight 核对模板字节、OS 生命周期接口、必需凭据和原生 Agent 配置指纹。模板可先用 [连接模块](model-connection.md) 的 `attach-robocasa` 派生：共享端点或自有 SSH 的 readiness 先于 OS 启动，声明必须匹配原生模型和端点，preflight 进一步核对解析后的 Agent 配置。再用 [存储模块](storage-admission.md) 的 `attach` 派生，令每个 attempt 在服务/OS 启动前检查输出盘和相同 Docker daemon 的数据盘，并监测运行水位。未接入这些 service 的既有模板保持原有资源检查范围；不会重启共享模型服务。
 
 preflight 失败保留结构化原因，不分配 attempt。新版本关联 run/revision/attempt 与 command/lease/container，并保留原生阶段错误；可用通用 CLI `diagnose --campaign "$ROBOCASA_OUTPUT" --output "$DIAGNOSTIC_JSON"` 在无活动锁时安全导出，见 [诊断契约](diagnostic-evidence.md)。新 OS/Harness 环境需包含 `metaos-diagnostics`；不改写历史安装环境或丢失的历史原因。
 

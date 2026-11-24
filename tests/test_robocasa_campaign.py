@@ -364,6 +364,20 @@ class ExecutorRecoveryTests(unittest.TestCase):
         self.assertTrue(observation.error.retryable)
         self.assertIn("run/connections/model/diagnostics.jsonl", read(observation.error.evidence_path)["sources"])
 
+    def test_storage_guard_terminal_cause_survives_missing_native_result(self):
+        from metaos_diagnostics import append_error, error
+        self.setup_episode()
+        import shutil
+        shutil.rmtree(self.root / "run/results")
+        path = self.root / "run/storage/guard/diagnostics.jsonl"
+        path.parent.mkdir(parents=True)
+        append_error(path,error("storage.guard","storage_runtime_watermark"))
+        observation = self.executor.reconcile(self.context)
+        self.assertEqual(observation.error.code,"storage_runtime_watermark")
+        self.assertEqual(observation.error.category,"infrastructure")
+        self.assertFalse(observation.error.retryable)
+        self.assertTrue(observation.cleanup.confirmed)
+
     def test_starting_gap_and_missing_launch_journal_do_not_allow_retry(self):
         self.setup_episode(state="spawning")
         result = self.executor.reconcile(self.context)

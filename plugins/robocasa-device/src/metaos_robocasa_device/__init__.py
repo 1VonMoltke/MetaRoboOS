@@ -103,12 +103,12 @@ class RoboCasaDevice:
     def docker(self, *arguments, timeout=None, allow_missing=False):
         if timeout is None:
             timeout = 90 if arguments[0] == "run" else 60 if arguments[0] == "rm" else 15
-        env = dict(os.environ)
-        if self.config.get("docker_host"):
-            env["DOCKER_HOST"] = self.config["docker_host"]
+        env = {k:v for k,v in os.environ.items() if k not in {
+            "DOCKER_HOST","DOCKER_CONTEXT","DOCKER_TLS_VERIFY","DOCKER_CERT_PATH"}}
+        command = ["docker","--host",self.config.get("docker_host") or "unix:///var/run/docker.sock",*map(str,arguments)]
         started = time.monotonic()
         try:
-            result = subprocess.run(["docker", *map(str, arguments)], env=env, capture_output=True, text=True, timeout=timeout_for(timeout))
+            result = subprocess.run(command, env=env, capture_output=True, text=True, timeout=timeout_for(timeout))
         except subprocess.TimeoutExpired:
             self.diagnostic("docker_timeout", operation=arguments[0], timeout_s=timeout,
                 elapsed_s=time.monotonic() - started)
@@ -185,7 +185,9 @@ class RoboCasaDevice:
         fd = os.open(token_file, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         with os.fdopen(fd, "w") as stream:
             stream.write("ROBORSI_BENCHMARK_TOKEN=" + self.native_token + "\n")
-        args = ["run", "--detach", "--rm", "--name", name, "--label", "metaos.owner=" + owner,
+        args = ["run", "--detach", "--rm", "--pull=never", "--name", name, "--label", "metaos.owner=" + owner,
+            "--log-driver", "local", "--log-opt", "max-size=" + str(self.config.get("docker_log_max_size_mb", 10)) + "m",
+            "--log-opt", "max-file=" + str(self.config.get("docker_log_max_files", 2)),
             "--network", "host", "--gpus", "device=" + str(self.config["gpu_device"]),
             "--shm-size", "2g", "--env-file", token_file,
             "--env", "ROBORSI_ROBOCASA_CELLS=" + self.config.get("cells", "all"),
@@ -234,11 +236,11 @@ class RoboCasaDevice:
             if details is None:
                 return
             # Docker emits Python diagnostics on stderr as well as stdout.
-            env = dict(os.environ)
-            if self.config.get("docker_host"):
-                env["DOCKER_HOST"] = self.config["docker_host"]
+            env = {k:v for k,v in os.environ.items() if k not in {
+                "DOCKER_HOST","DOCKER_CONTEXT","DOCKER_TLS_VERIFY","DOCKER_CERT_PATH"}}
             try:
-                captured = subprocess.run(["docker", "logs", self.container["name"]],
+                captured = subprocess.run(["docker","--host",self.config.get("docker_host") or "unix:///var/run/docker.sock",
+                    "logs",self.container["name"]],
                     env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=timeout_for(5))
                 if captured.returncode == 0:
                     (self.workspace / "native-container.log").write_text(captured.stdout)
@@ -518,6 +520,8 @@ class Provider:
                 "docker_host": {"type": "string", "pattern": "^unix:///"},
                 "cells": {"enum": ["all", "seed1"]},
                 "native_startup_timeout_s": {"type": "number", "minimum": 600, "maximum": 1800},
+                "docker_log_max_size_mb": {"type": "integer", "minimum": 1, "maximum": 64},
+                "docker_log_max_files": {"type": "integer", "minimum": 1, "maximum": 5},
                 "vla_endpoint": {"type": "string", "pattern": "^http://127\\.0\\.0\\.1:[0-9]+/?$"}}})
 
     def describe(self):

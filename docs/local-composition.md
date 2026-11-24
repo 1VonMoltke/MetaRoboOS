@@ -4,6 +4,8 @@
 
 模型 API 可使用独立的 [声明式连接 service](model-connection.md)，支持共享端点观察和本次拥有的 SSH 隧道。绑定到 system 外层依赖后，连接就绪检查先于设备启动；该模块不重发推理或设备动作。
 
+[存储守卫](storage-admission.md) 可先检查输出盘及 Docker 数据盘空间、inode 和 I/O，再启动服务与 OS；运行中观察水位和产物限额。composer 对每个进程的辅助日志默认限量 8 MiB，可在资源声明 `log_limit_bytes` 中固定，丢失/未完成状态保存到 run.json.logs。原始评分和首错不依赖辅助日志的完整性。
+
 RoboCasa365 的独立资源池生成与相同 `plan/build/verify/run` 接口见 [RoboCasa 接入](robocasa-integration.md)。本次仅完成协议与构建验证，尚未运行真实 RoboCasa 任务。
 
 更新日期：2026-11-06。入口：项目根目录的 `./metaos-local`，只依赖 Python 3.10+ 标准库，使用 Linux 进程管理。

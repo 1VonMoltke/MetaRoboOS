@@ -1,0 +1,21 @@
+{
+  "api": "metaos.storage/v1",
+  "policy": {
+    "min_free_bytes": 8589934592,
+    "stop_free_bytes": 1073741824,
+    "min_free_inodes": 10000,
+    "stop_free_inodes": 1000,
+    "max_io_latency_s": 2,
+    "probe_timeout_s": 5,
+    "poll_interval_s": 10,
+    "cleanup_timeout_s": 2,
+    "max_run_bytes": 21474836480,
+    "max_log_file_bytes": 67108864,
+    "max_scan_entries": 100000
+  },
+  "docker": {
+    "binary": "/usr/bin/docker",
+    "host": "unix:///var/run/docker.sock",
+    "probe_directory": "/tmp"
+  }
+}

@@ -1,6 +1,7 @@
 """Retained native diagnostics must not weaken stopping or expose error messages."""
 import io
 import json
+import os
 import tempfile
 import subprocess
 import unittest
@@ -29,6 +30,7 @@ class RecoveryTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.device = RoboCasaDevice.__new__(RoboCasaDevice)
+        self.device.config = {}
         self.device.workspace = Path(self.temp.name)
         self.device.episode_id = "episode"
         self.device.endpoint = "http://127.0.0.1:1"
@@ -66,9 +68,26 @@ class RecoveryTests(unittest.TestCase):
                 self.assertEqual("/opt/metaos/native_startup.py" in args, timeout is not None)
                 self.assertEqual("--mount" in args, timeout is not None)
                 self.assertNotIn("--case-dir", args)  # Native benchmark forbids the agent-only flag.
+                self.assertIn("--log-driver", args)
+                self.assertIn("--pull=never", args)
+                self.assertIn("local", args)
+                self.assertIn("max-size=10m", args)
+                self.assertIn("max-file=2", args)
                 if timeout is not None:
                     self.assertIn("METAOS_ROBOCASA_STARTUP_TIMEOUT_S=1200", args)
                     self.assertEqual((device.workspace / "native-diagnostics").stat().st_mode & 0o777, 0o700)
+
+    def test_declared_daemon_overrides_ambient_docker_context_and_tls(self):
+        device = self.device
+        device.config["docker_host"] = "unix:///fixture/selected.sock"
+        with patch.dict(os.environ,{"DOCKER_CONTEXT":"unrelated","DOCKER_HOST":"tcp://unrelated:2375",
+                "DOCKER_TLS_VERIFY":"1","DOCKER_CERT_PATH":"/unrelated"}), patch(
+                "metaos_robocasa_device.subprocess.run",return_value=subprocess.CompletedProcess([],0,"fixture-id", "")) as run:
+            self.assertEqual(device.docker("inspect","fixture"),"fixture-id")
+        argv = run.call_args.args[0]
+        self.assertEqual(argv[:3],["docker","--host","unix:///fixture/selected.sock"])
+        self.assertEqual(argv[3:],["inspect","fixture"])
+        self.assertFalse(any(k.startswith("DOCKER_") for k in run.call_args.kwargs["env"]))
 
     def identity(self, **changes):
         device = self.device
@@ -127,7 +146,7 @@ class RecoveryTests(unittest.TestCase):
         calls = []
         def run(args, **kw):
             calls.append(kw["timeout"])
-            if args[1] == "run":raise subprocess.TimeoutExpired(args + ["private-token"], kw["timeout"])
+            if args[3] == "run":raise subprocess.TimeoutExpired(args + ["private-token"], kw["timeout"])
             return subprocess.CompletedProcess(args, 0, "ok", "")
         with patch("metaos_robocasa_device.subprocess.run", side_effect=run):
             with self.assertRaises(SystemError) as raised:self.device.docker("run", "fixture")

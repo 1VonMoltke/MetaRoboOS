@@ -10,6 +10,7 @@
 | Planner、模型、上下文、工具、结果、编排等业务替换 | `metaos.harness-spec/v1`；`metaos.harness.components` | [Descriptor/Protocol/Provider/Host](../../../../packages/metaos-harness/src/metaos_harness/graph.py)、[业务 providers](../../../../plugins/roborsi-components/src/metaos_roborsi/providers.py) |
 | 启动 OS、独立 Python 应用、服务，绑定模型与资产 | `metaos.local-harness/v1` 与 `metaos.local-resource/v1`；本地文件资源池 | [本地 composer](../../../../scripts/metaos_local.py)、[本地装配说明](../../../../docs/local-composition.md) |
 | 共享模型 API、拥有的 SSH 转发、启动前连接检查 | 独立包 `metaos-model-connection`；现有 service 资源提供 `model.chat/v1` / `metaos.model-connection/v1` | [连接契约与派生](../../../../docs/model-connection.md)、[实现](../../../../plugins/model-connection/src/metaos_model_connection/connection.py)；连接恢复不重放推理/动作 |
+| 输出盘/Docker 数据盘准入、运行水位与归档 | 独立包 `metaos-storage`；现有 service 提供 `metaos.storage/v1` | [存储契约](../../../../docs/storage-admission.md)、[实现](../../../../plugins/storage-guard/src/metaos_storage/guard.py)；独立探测子进程，限额触发不删原生产物 |
 | 选择 N 条任务、隔离执行、续跑与汇总 | Harness providers `campaign.roborsi_libero`、`executor.roborsi_local` | [campaign CLI](../../../../plugins/roborsi-campaign/src/metaos_roborsi_campaign/cli.py)、[campaign 文档](../../../../docs/roborsi-campaign.md) |
 | 开发通用事务化 campaign 与 benchmark executor | `campaign.transactional` 消费 `metaos.campaign.executor/v1`；独立 `executor.robocasa_local` | [契约](../../../../docs/campaign-attempts.md)、[RoboCasa campaign](../../../../docs/robocasa-campaign.md)、[编排器](../../../../packages/metaos-harness/src/metaos_harness/campaign.py)；新入口已做 CPU/历史证据验证，未新跑 GPU 仿真 |
 

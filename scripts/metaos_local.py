@@ -6,6 +6,7 @@ import hashlib
 import json
 import math
 import os
+import queue
 import re
 import shutil
 import signal
@@ -25,6 +26,84 @@ BUNDLE_API = "metaos.local-bundle/v1"
 NAME = re.compile(r"^[a-z][a-z0-9_-]*$")
 TOKEN = re.compile(r"\{([a-zA-Z0-9_.-]+)\}")
 BASE_ENV = ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "LD_LIBRARY_PATH")
+
+
+class BoundedLog:
+    """Drain child output independently of a bounded best-effort disk writer."""
+    def __init__(self, path, limit):
+        self.fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        self.limit, self.pending = limit, queue.Queue(maxsize=16)
+        self.received = self.written = self.dropped = 0
+        self.failure = None
+        self.reader_done = threading.Event()
+        self.writer_done = threading.Event()
+        self.writer = threading.Thread(target=self._write, daemon=True)
+        self.writer.start()
+        self.reader = None
+
+    def _write(self):
+        try:
+            while not self.reader_done.is_set() or not self.pending.empty():
+                try:
+                    block = self.pending.get(timeout=.05)
+                except queue.Empty:
+                    continue
+                remaining = min(len(block), max(0, self.limit - self.written))
+                self.dropped += len(block) - remaining
+                view = memoryview(block)[:remaining]
+                while view:
+                    count = os.write(self.fd, view)
+                    if count <= 0:
+                        raise OSError("Log write made no progress")
+                    self.written += count
+                    view = view[count:]
+        except OSError as exc:
+            self.failure = type(exc).__name__
+        finally:
+            os.close(self.fd)
+            self.writer_done.set()
+
+    def _read(self, pipe):
+        try:
+            while True:
+                block = pipe.read1(65536)
+                if not block:
+                    break
+                self.received += len(block)
+                try:
+                    if self.writer_done.is_set():
+                        raise queue.Full
+                    self.pending.put_nowait(block)
+                except queue.Full:
+                    self.dropped += len(block)
+        except (OSError, ValueError) as exc:
+            self.failure = type(exc).__name__
+        finally:
+            pipe.close()
+            self.reader_done.set()
+
+    def attach(self, pipe):
+        self.reader = threading.Thread(target=self._read, args=(pipe,), daemon=True)
+        self.reader.start()
+
+    def close(self,timeout=1.):
+        end = time.monotonic()+timeout
+        if self.reader is None:
+            self.reader_done.set()
+        self.reader_done.wait(max(0.,end-time.monotonic()))
+        self.writer_done.wait(max(0.,end-time.monotonic()))
+        done = self.reader_done.is_set() and self.writer_done.is_set()
+        return {"limit_bytes": self.limit, "received_bytes": self.received,
+            "written_bytes": self.written, "dropped_bytes": max(0,self.received-self.written) if done else self.dropped,
+            "queue_capacity_bytes": 16 * 65536, "complete": done and self.failure is None,
+            "error_type": self.failure}
+
+
+def log_limit(desc):
+    value = desc.get("log_limit_bytes", 8 * 1024 * 1024)
+    if type(value) is not int or not 1024 <= value <= 1024 ** 3:
+        raise ValueError("Invalid process log limit")
+    return value
 
 
 def read(path):
@@ -238,6 +317,7 @@ def compose(spec_path, resources):
                     raise ValueError("Invalid system cleanup budget: " + key)
         if desc["kind"] != "asset":
             cleanup_budget(desc)
+            log_limit(desc)
     return {"api": BUNDLE_API, "spec": spec, "components": nodes, "order": order,
         "system": systems[0], "application": apps[0]}
 
@@ -464,7 +544,7 @@ def run(directory, output, timeout):
     output.chmod(0o700)
     credentials = output / "credentials.json"
     dynamic = {"run.directory": str(output), "run.credentials": str(credentials), "run.store": str(output / "results")}
-    processes, streams = [], []
+    processes, captures = [], {}
     report = {"status": "starting", "bundle_fingerprint": bundle["fingerprint"], "model_inference": "not_asserted",
         "output": str(output), "processes": [], "cleanup": [],
         "launches": {alias: {"state": "not_attempted"} for alias, node in bundle["components"].items()
@@ -501,18 +581,19 @@ def run(directory, output, timeout):
         if time.monotonic() >= end:
             raise TimeoutError("Experiment timed out")
     def start(alias, command, env):
-        stream = (output / (alias + ".log")).open("w")
-        streams.append(stream)
+        capture = BoundedLog(output / (alias + ".log"), log_limit(bundle["components"][alias]["descriptor"]))
+        captures[alias] = capture
         # Persist the ambiguous spawn boundary before Popen. Missing process
         # journals alone never establish that the OS/children were not started.
         report["launches"][alias]["state"] = "spawning"
         record()
         try:
-            process = subprocess.Popen(command, cwd=output, env=env, stdout=stream, stderr=subprocess.STDOUT, start_new_session=True)
+            process = subprocess.Popen(command, cwd=output, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
         except OSError:
             report["launches"][alias]["state"] = "not_launched"
             record()
             raise
+        capture.attach(process.stdout)
         row = {"alias": alias, "pid": process.pid, "identity": proc_identity(process.pid)}
         report["processes"].append(row)
         report["launches"][alias]["state"] = "started"
@@ -634,8 +715,8 @@ def run(directory, output, timeout):
             and all(row["confirmed"] for row in report.get("services_cleanup", {}).values()))
         if not report["cleanup_confirmed"] and report["status"] == "application_completed":
             report["status"] = "cleanup_unconfirmed"
-        for stream in streams:
-            stream.close()
+        log_deadline = time.monotonic()+1.
+        report["logs"] = {alias: capture.close(max(0.,log_deadline-time.monotonic())) for alias,capture in captures.items()}
         for sig, callback in previous_signals.items():
             signal.signal(sig, callback)
         record()

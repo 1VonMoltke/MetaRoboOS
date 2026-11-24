@@ -11,7 +11,7 @@
 | P0-3 | 统一首错和资源证据 | 核心实现与 CPU/进程/Docker 验证完成；未新跑 GPU 仿真 | [诊断契约](diagnostic-evidence.md)、[验收索引](../evidence/infra-diagnostics-latest.json)；263 项回归、真实 Manager/Worker 首错与停止子错留存、离线安全导出、七个发行包的源码/wheel/安装字节核对 |
 | P1-1 | 控制路径延迟与持续故障注入 | 核心实现与独立 Worker CPU 故障回归完成 | [控制通信契约](control-latency.md)、[验收索引](../evidence/infra-control-latest.json)；202 项回归及最终 6 项定向复核，日志/目录写入入口阻塞超过 TTL、周期丢回复、真实心跳/租约到期及精确到期边界 |
 | P1-2 | 声明式模型连接资源 | 核心实现、真实 OpenSSH/CPU 装配和实际 RoboCasa 模板派生验证完成 | [连接契约](model-connection.md)、[验收索引](../evidence/infra-connection-latest.json)；135 项回归、50 个进程身份确认退出、启动前 gate/清理审计；未新跑 GPU 仿真 |
-| P1-3 | 存储准入与指标 | 待实现 | 输出盘及 Docker 盘空间、inode、I/O 延迟，水位和日志上限 |
+| P1-3 | 存储准入与指标 | 核心实现、CPU/真实 Docker/模板派生验证完成；实际测评数据盘低于水位，拒绝准入 | [存储契约](storage-admission.md)、[验收索引](../evidence/infra-storage-latest.json)；176 项回归、独立探测、双水位、限量日志和闭环产物归档；未新跑 GPU 仿真 |
 | P1-4 | 冻结实验政策 | 待实现 | 每次 attempt 固定模型/ICL/镜像/包/代码/重试/预算，变更产生 revision，分段披露 |
 | P2 | 预检、诊断导出、Skills | 已有离线安全导出及诊断契约指导；完整预检与资源探针待完善 | 可复用 CLI、安全诊断包、运行身份与证据索引、开发指导 |
 
@@ -54,6 +54,18 @@ Worker 在心跳和控制 RPC 入口检查权限期限，阻止迟到心跳在 w
 
 health/models 通过不证明权重身份、图像/工具协议或推理性能；DNS 和部分底层 connect/TLS 行为仍受操作系统约束。新事务化 RoboCasa executor 的实际 GPU episode 验收仍未完成。
 
-## 下一阶段：P1-3
+## 已交付：P1-3
 
-继续完成输出盘与 Docker 数据盘的存储准入/指标，随后冻结实验政策；完整 P2 预检、资源探针与 Skills 工作流继续保留。CPU 和历史证据核验不能替代新 GPU 测评。
+独立包 `metaos-storage` 复用 local service，提供离线 validate/resource/attach、实际 probe、运行期守卫及本地 archive。守卫成为所有非资产资源的依赖，在 SSH/OS/应用启动前分别检查输出盘及明确 Docker daemon 的 DockerRootDir；独立子进程采集容量、inode、4 KiB fsync 延迟和本次文件用量，不占控制锁。新运行采用 8 GiB 准入水位，已准入运行在 1 GiB 停止水位以上可 warning；探测超时、慢 I/O 或配额触发会停止本次运行并保留独立首错。子进程强杀或身份未知继续记清理未确认，历史尾记录有界。
+
+composer 将 stdout/stderr 排空与磁盘 writer 分开，使用有界队列和默认每资源 8 MiB 上限，run.json 披露丢弃/未完成状态，收尾共享 1 秒日志排空预算。RoboCasa 容器使用 `local` 日志驱动及默认 10 MiB × 2 上限、`--pull=never`，所有 Docker 操作与守卫均显式选择 daemon，排除环境 context/host/TLS 干扰。原生评分、首错和命令终态仍独立保留。archive 仅接收已确认关闭且记录进程均退出的显式产物，核对源与归档成员哈希，不删除源文件，也不将原始 trace 冒充脱敏诊断包。
+
+10 组共 176 项回归通过，无跳过。最终显式 Docker daemon 修订后，重跑设备 9 项与启动恢复 11 项及实际模板派生，其余组源码不变；两处旧测试夹具不适配新参数的失败日志保留。真实 CPU Manager/Worker 完成动作、取消、租约到期，以及准入阻止 OS 启动和运行配额触发停止；独立 CPU Docker 容器验证日志驱动限额，自然退出后删除。实际关闭的 CPU 动作产物归档通过，源哈希不变。三个发行包的源码/wheel/wheelhouse/安装字节一致，之前阶段证据和 wheel 哈希不变；已记录进程身份均核对退出，详见验收索引的精确数量。
+
+真实历史 RoboCasa 模板使用 `/data3/xzx/docker-d3/run/docker.sock`，不同于示例默认 daemon。初次 fixture 错用默认 daemon 被正确拒绝，修正记录与原失败分别保留；最终探测输出盘约 55.30 GiB 可用，但实际 Docker 数据盘仅约 0.60 GiB，低于 8 GiB 准入水位，因此拒绝启动，没有降低门槛或进行 GPU/模型调用。原模板、原生资产及历史安装环境未修改。数据盘容量需由后续明确的资源安排解决，不能用输出盘余量替代。
+
+水位与配额是定期采样，不是文件系统硬配额或容量预留；操作系统不可中断 I/O 仍无法承诺有界退出。开发目录与新证据位于 `/data2`，`/data3` 继续只保存项目源码及已有实验，不自动删除历史产物。
+
+## 下一阶段：P1-4
+
+继续冻结实验政策：每个 attempt 固定模型、ICL、镜像、包、代码、重试与预算，改变必须产生新 revision 并在报告披露。完整 P2 预检、资源探针与 Skills 工作流继续保留。CPU 和历史证据核验不能替代新事务化 RoboCasa executor 的实际 GPU episode。
