@@ -37,6 +37,7 @@ def main(argv=None):
     managed.add_argument("--instance-id", default="main")
     managed.add_argument("--resume", action="store_true")
     managed.add_argument("--port", type=int, default=0)
+    managed.add_argument("--worker-start-timeout", type=float, default=None)
     bundle = commands.add_parser("bundle")
     sub = bundle.add_subparsers(dest="operation", required=True)
     export = sub.add_parser("export")
@@ -94,7 +95,8 @@ def main(argv=None):
         elif args.command == "manage":
             from .server import manage
             manage(spec_path=args.spec, root=args.root, workspace=args.workspace, credentials=args.credentials,
-                ready_file=args.ready_file, resume=args.resume, instance_id=args.instance_id, port=args.port)
+                ready_file=args.ready_file, resume=args.resume, instance_id=args.instance_id, port=args.port,
+                worker_start_timeout_s=args.worker_start_timeout)
             return 0
         elif args.command == "serve":
             from .server import serve

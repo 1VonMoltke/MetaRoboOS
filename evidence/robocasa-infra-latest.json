@@ -1,0 +1,19 @@
+{
+  "created_at": "2026-11-24T14:39:39.039872+08:00",
+  "scope": "RoboCasa same 68-case campaign, 2026-11-19 through 2026-11-23; excludes LIBERO and startup/preflight-only attempts",
+  "physical_attempts": 76,
+  "scored_attempts": 68,
+  "unscored_infrastructure_attempts": 7,
+  "unscored_agent_tool_policy_attempts": 1,
+  "scored_cleanup_caveats": 2,
+  "artifacts": {
+    "report": "/data3/xzx/MetaRoboOS/docs/robocasa-infra-retrospective.md",
+    "inventory": "/data3/xzx/MetaRoboOS/work/robocasa-68-infra-review-20261124/incidents.json",
+    "collector": "/data3/xzx/MetaRoboOS/work/robocasa-68-infra-review-20261124/collect_incidents.py"
+  },
+  "sha256": {
+    "report": "e0629dfa989193bf621605364683b2bed839500971ea670c00477b28389e9d87",
+    "inventory": "fc82234fa331c255f34b6d2bfef5c10347843623c00dae96eb2910bea472cbce",
+    "collector": "97049f759cceea2a4221465678a93e6cb7e63881618f2ada4f2cfa118bb7ed1a"
+  }
+}

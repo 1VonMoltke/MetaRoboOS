@@ -1,10 +1,13 @@
 """Persistent command identities and monotonic fencing epochs; no automatic replay."""
 
+import copy
 import json
 import sqlite3
 import time
 from pathlib import Path
-from threading import RLock
+from threading import Event, RLock, Thread
+
+from metaos_contracts import TERMINAL
 
 
 class Store:
@@ -24,6 +27,13 @@ class Store:
                 self.db.execute("UPDATE commands SET record=? WHERE id=?", (json.dumps(record), command_id))
                 self.db.execute("INSERT OR REPLACE INTO faults VALUES (?,?)", (record["resource_id"], record["reason"]))
         self.db.commit()
+        self.snapshot_lock = RLock()
+        self._commands = {name: (owner, digest, json.loads(raw)) for name, owner, digest, raw in
+                          self.db.execute("SELECT id,owner,digest,record FROM commands ORDER BY rowid")}
+        self._pending_progress = {}
+        self._progress_stop = Event()
+        self._progress_writer = Thread(target=self._flush_progress, name="metaos-progress-writer", daemon=True)
+        self._progress_writer.start()
 
     def epoch(self, resource):
         with self.lock, self.db:
@@ -33,14 +43,48 @@ class Store:
             return value
 
     def lookup(self, command_id):
-        with self.lock:
-            row = self.db.execute("SELECT owner,digest,record FROM commands WHERE id=?", (command_id,)).fetchone()
-            return (row[0], row[1], json.loads(row[2])) if row else None
+        with self.snapshot_lock:
+            row = self._commands.get(command_id)
+        return copy.deepcopy(row)
 
     def save(self, record, digest):
-        with self.lock, self.db:
-            self.db.execute("INSERT OR REPLACE INTO commands VALUES (?,?,?,?)",
-                (record["command_id"], record["owner"], digest, json.dumps(record, allow_nan=False)))
+        record = copy.deepcopy(record)
+        with self.lock:
+            with self.db:
+                self.db.execute("INSERT OR REPLACE INTO commands VALUES (?,?,?,?)",
+                    (record["command_id"], record["owner"], digest, json.dumps(record, allow_nan=False)))
+            with self.snapshot_lock:
+                self._commands[record["command_id"]] = (record["owner"], digest, record)
+                self._pending_progress.pop(record["command_id"], None)
+
+    def progress(self, record, digest):
+        # Only telemetry may be volatile/coalesced. Acceptance, state changes,
+        # terminal outcomes, epochs and faults still use synchronous transactions.
+        record = copy.deepcopy(record)
+        with self.snapshot_lock:
+            previous = self._commands.get(record["command_id"])
+            if previous is None or previous[1] != digest or previous[2]["status"] in TERMINAL:
+                raise RuntimeError("Progress must belong to an existing nonterminal command")
+            self._commands[record["command_id"]] = (record["owner"], digest, record)
+            self._pending_progress[record["command_id"]] = record
+
+    def _flush_progress(self):
+        # At most one pending snapshot per command; slow telemetry I/O cannot
+        # grow an unbounded queue or hold a resource/lease or read-side lock.
+        while not self._progress_stop.wait(.5):
+            with self.snapshot_lock:
+                pending, self._pending_progress = self._pending_progress, {}
+            for name, record in pending.items():
+                try:
+                    with self.lock:
+                        with self.snapshot_lock:
+                            current = self._commands.get(name)
+                            if current is None or current[2]["status"] in TERMINAL:
+                                continue
+                        self.event("command_update", **record)
+                except Exception as exc:
+                    print(json.dumps({"event": "progress_persistence_error", "error_type": type(exc).__name__,
+                                      "at_ns": time.monotonic_ns()}), flush=True)
 
     def event(self, kind, **values):
         with self.lock:
@@ -48,10 +92,9 @@ class Store:
                 stream.write(json.dumps({"event": kind, "recorded_at_ns": time.monotonic_ns(), **values}, allow_nan=False) + "\n")
 
     def records(self, owner=None):
-        with self.lock:
-            rows = (self.db.execute("SELECT record FROM commands ORDER BY rowid").fetchall() if owner is None else
-                    self.db.execute("SELECT record FROM commands WHERE owner=? ORDER BY rowid", (owner,)).fetchall())
-            return [json.loads(row[0]) for row in rows]
+        with self.snapshot_lock:
+            rows = [row[2] for row in self._commands.values() if owner is None or row[0] == owner]
+        return copy.deepcopy(rows)
 
     def faults(self):
         with self.lock:
@@ -65,5 +108,9 @@ class Store:
                 self.db.execute("INSERT OR REPLACE INTO faults VALUES (?,?)", (resource, reason))
 
     def close(self):
+        self._progress_stop.set()
+        self._progress_writer.join(5)
+        if self._progress_writer.is_alive():
+            raise RuntimeError("Telemetry writer did not close")
         with self.lock:
             self.db.close()

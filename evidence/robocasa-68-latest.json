@@ -1,0 +1,82 @@
+{
+  "status": "completed_with_historical_cleanup_caveats",
+  "created_at": "2026-11-24T14:18:25.427496+08:00",
+  "completed_at": "2026-11-23T17:03:58.237113+08:00",
+  "scope": "Same historical RoboCasa365 Target50 68-case panel; 50 distinct tasks; not full benchmark",
+  "planned": 68,
+  "valid_finished": 68,
+  "successes": 29,
+  "task_failures": 39,
+  "success_rate": 0.4264705882352941,
+  "baseline_successes": 34,
+  "baseline_success_rate": 0.5,
+  "difference_percentage_points": -7.352941176470589,
+  "by_split": [
+    {
+      "split": "atomic",
+      "total": 36,
+      "baseline_successes": 26,
+      "metaos_successes": 24
+    },
+    {
+      "split": "composite_seen",
+      "total": 16,
+      "baseline_successes": 4,
+      "metaos_successes": 4
+    },
+    {
+      "split": "composite_unseen",
+      "total": 16,
+      "baseline_successes": 4,
+      "metaos_successes": 1
+    }
+  ],
+  "paired": {
+    "both_success": 25,
+    "both_failure": 30,
+    "baseline_only_success": 9,
+    "metaos_only_success": 4
+  },
+  "performance_parity_established": false,
+  "verification": {
+    "metaos_score_hashes": 68,
+    "baseline_score_hashes": 68,
+    "native_state_success_matches": 68,
+    "task_specs_match": 68,
+    "nonempty_llm_request_logs": 68,
+    "trace_manifests_present": 68,
+    "frozen_icl_revision_verified": 68,
+    "baseline_icl_evidence_matches": 68,
+    "icl_loaded": 61,
+    "icl_unavailable_declared": 7,
+    "owned_containers_present_now": 0,
+    "owned_processes_present_now": 0
+  },
+  "historical_cleanup_caveats": [
+    {
+      "task_id": "LoadDishwasher",
+      "seed": 1
+    },
+    {
+      "task_id": "SeparateFreezerRack",
+      "seed": 1
+    }
+  ],
+  "artifacts": {
+    "workspace": "/data3/xzx/MetaRoboOS/work/robocasa-68-results-20261124",
+    "report": "/data3/xzx/MetaRoboOS/work/robocasa-68-results-20261124/report.md",
+    "summary": "/data3/xzx/MetaRoboOS/work/robocasa-68-results-20261124/summary.json",
+    "cases_csv": "/data3/xzx/MetaRoboOS/work/robocasa-68-results-20261124/cases.csv",
+    "differences": "/data3/xzx/MetaRoboOS/work/robocasa-68-results-20261124/differences.json",
+    "source_campaign": "/data2/xzx/MetaRoboOS/robocasa-68-dockerfix-20261123"
+  },
+  "sha256": {
+    "report.md": "1b6937df98928e80b98e55b48e1744f46d50626a8827de1d0511c496ba1e1b11",
+    "summary.json": "d4f96e3082803c36664058db4c52d232dcd61e645936e6c8faedebd5a010cabb",
+    "cases.csv": "d70a365153e3bd91923dc6b935a4e7f09e29bd3f1b890f9d5a06fea516bffe87",
+    "differences.json": "843b8be894a678acffc7987e714dd3987186cae7ade7238f79c3c47b7d18c07b",
+    "resource-audit.json": "20f507a723c7f14e98e7036906f82e591deebebad6878f919f9128ae4735a5d8",
+    "aggregate.py": "e5428279d1302c0984e013ac7c84c1da5ebffc4b23e58fd2821cd07f5f346a08",
+    "render_report.py": "41b49e48e6eb74d4a8a755fcf79593f96f74ad3539e9960046e3af9fa2e4641e"
+  }
+}

@@ -205,6 +205,21 @@ class HarnessTests(unittest.TestCase):
                 self.adapter.step(Action(benchmark="robocasa365", episode_id=episode, step_index=step, data={}), timeout_s=5.)
         self.assertEqual(len(self.client.submissions), 1)
 
+    def test_status_timeout_queries_existing_command_without_replay(self):
+        original = self.client.wait
+        seen = []
+        def interrupted(command_id, timeout_s):
+            seen.append(command_id)
+            if len(seen) == 1:
+                raise TimeoutError("transient HTTP read timeout")
+            return original(command_id, timeout_s)
+        with patch.object(self.client, "wait", side_effect=interrupted):
+            self.adapter.start(TASK, "episode", timeout_s=5.)
+        self.assertEqual(len(self.client.submissions), 1)
+        self.assertEqual(seen, [self.client.submissions[0]["command_id"]] * 2)
+        records = [json.loads(row) for row in (self.root / "gateway.jsonl").read_text().splitlines()]
+        self.assertTrue(any(row["event"] == "status_query_interrupted" and not row["replayed"] for row in records))
+
     def test_media_identity_mismatch_rejected_before_download(self):
         start = self.adapter.start(TASK, "episode", timeout_s=5.)
         original = dict(self.client.infos[0])

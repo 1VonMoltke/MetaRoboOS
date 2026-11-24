@@ -8,6 +8,8 @@ import subprocess
 import sys
 import time
 import uuid
+import traceback
+from urllib.error import URLError
 from pathlib import Path
 
 from metaos_contracts import SystemError
@@ -55,7 +57,24 @@ class GatewayAdapter:
             self._event("submit_response_lost", command_id=request["command_id"], replayed=False)
             # Query the original identity only. No network failure resubmits a
             # physical command or silently obtains a replacement lease.
-        result = self.client.wait(request["command_id"], timeout_s=timeout_s + 5.)
+        # A lost status response is safe to query again; never replay a command.
+        deadline = time.monotonic() + timeout_s
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("Command deadline reached; query its existing id")
+            try:
+                result = self.client.wait(request["command_id"], timeout_s=remaining)
+                break
+            except (TimeoutError, ConnectionError, URLError) as exc:
+                self._event("status_query_interrupted", command_id=request["command_id"],
+                    error_type=type(exc).__name__, error=str(exc), replayed=False,
+                    remaining_s=max(0., deadline-time.monotonic()), traceback=traceback.format_exc())
+                # Lease loss and terminal worker failures remain fatal.
+                self.keeper.check()
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(min(.25, max(0., deadline-time.monotonic())))
         self._event("command_result", command_id=request["command_id"], status=result["status"], reason=result.get("reason"))
         if result["status"] != "succeeded":
             raise SystemError("native_execution_failed", "Gateway command did not succeed: " + result["status"], 503)
@@ -213,7 +232,7 @@ def main(argv=None):
                 process = subprocess.Popen([str(args.agent_python.absolute()), "-I", "-B", "-m", "metaos_robocasa_harness.agent_service",
                     "--agent-config", str(args.agent_config.resolve()),
                     "--case-dir", str(directory / "agent"), "--media-dir", str(channel.media_dir), "--port", str(port)],
-                    stdout=stream, stderr=subprocess.STDOUT, cwd=directory, start_new_session=True)
+                    stdin=subprocess.PIPE, stdout=stream, stderr=subprocess.STDOUT, cwd=directory, start_new_session=True)
             identity = process_identity(process.pid)
             endpoint = f"http://127.0.0.1:{port}"
         with HttpAgentLauncher(endpoint, startup_timeout_s=120.).start(directory, media_dir=channel.media_dir, deadline=deadline) as session:
@@ -241,6 +260,8 @@ def main(argv=None):
                 from metaos_runtime.process import terminate
                 outcome = terminate(identity, 5.)
                 process.wait(5)
+                if process.stdin is not None:
+                    process.stdin.close()
                 (directory / "agent-process.json").write_text(json.dumps({"identity": identity, "exit_code": process.returncode, **outcome}))
     print(json.dumps(result.as_dict(), indent=2))
     return 0 if result.status in {"success", "task_failure"} else 1

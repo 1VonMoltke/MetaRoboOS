@@ -23,6 +23,12 @@ class LocalCompositionTests(unittest.TestCase):
         self.root = Path(self.temporary.name)
         self.pool = self.root / "pool"
         local.init_pool(self.pool, ROOT / "evidence/p1p2-latest.json")
+        if os.environ.get("METAOS_LOCAL_TEST_PYTHON"):
+            for name in ("mock", "mock-check"):
+                path = self.pool / name / "resource.json"
+                desc = local.read(path)
+                desc["paths"]["python"]["path"] = os.environ["METAOS_LOCAL_TEST_PYTHON"]
+                local.write(path, desc)
         self.spec = self.pool / "mock.json"
         self.bundle = self.root / "bundle"
 
@@ -58,6 +64,23 @@ class LocalCompositionTests(unittest.TestCase):
         actions = local.read(self.root / "run/actions.json")
         self.assertEqual([item["case"] for item in actions["cases"]], ["normal", "cancel", "expire"])
         self.assert_closed(result)
+
+    def test_system_startup_budget_is_forwarded_and_persisted(self):
+        self.change("mock", lambda row: row.update(startup_timeout_s=300.))
+        self.build()
+        result = local.run(self.bundle, self.root / "run", 30)
+        self.assertEqual(result["status"], "application_completed")
+        settings = local.read(self.root / "run/managed/manager-config.json")
+        self.assertEqual(settings["worker_start_timeout_s"], 285.)
+        self.assert_closed(result)
+        python = local.read(self.pool / "mock/resource.json")["paths"]["python"]["path"]
+        resumed = subprocess.run([python, "-I", "-B", "-m", "metaos_runtime", "manage", "--resume",
+            "--workspace", str(self.root / "run/managed"), "--credentials", str(self.root / "run/credentials.json"),
+            "--ready-file", str(self.root / "resume-ready.json"), "--worker-start-timeout", "284"],
+            capture_output=True, text=True, timeout=10)
+        self.assertNotEqual(resumed.returncode, 0)
+        self.assertIn("startup_timeout_changed", resumed.stderr)
+        self.assertFalse((self.root / "resume-ready.json").exists())
 
     def test_content_drift_rejected_before_run_is_created(self):
         self.app("print('first')\n")
@@ -188,7 +211,8 @@ class LocalCompositionTests(unittest.TestCase):
         source = self.root / "deployment"
         result = subprocess.run([str(python), "-I", "-B", "-m", "metaos_runtime", "bundle", "export",
             "--spec", str(ROOT / "configs/managed-mock.yaml"), "--root", str(ROOT),
-            "--wheelhouse", str(ROOT / "work/p1p2-final-03/wheels"), "--output", str(source)], capture_output=True, text=True)
+            "--wheelhouse", os.environ.get("METAOS_LOCAL_TEST_WHEELHOUSE", str(ROOT / "work/p1p2-final-03/wheels")),
+            "--output", str(source)], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         target = self.root / "installed"
         with self.assertRaisesRegex(ValueError, "expected fingerprint"):

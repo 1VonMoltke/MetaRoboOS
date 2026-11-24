@@ -6,6 +6,7 @@ import json
 import base64
 import hashlib
 import os
+import sys
 import tempfile
 import time
 import uuid
@@ -158,13 +159,45 @@ class LeaseKeeper:
         self.stopping = Event()
         self.error = None
 
+    def _diagnostic(self, event, confirmed, started, error=None):
+        # Never include credentials, native arguments or raw exception strings.
+        value = {"event": event, "resource_id": self.resource, "at_ns": time.monotonic_ns(),
+                 "elapsed_s": time.monotonic() - started,
+                 "confirmed_remaining_s": (confirmed["expires_at_ns"] - time.monotonic_ns()) / 1e9}
+        if error is not None:
+            value.update(error_type=type(error).__name__, error_code=getattr(error, "code", None))
+        try:
+            print(json.dumps(value), file=sys.stderr, flush=True)
+        except OSError:
+            pass
+
     def __enter__(self):
         self.lease = self.client.acquire(self.resource, self.ttl)
         def keep():
             while not self.stopping.wait(min(self.ttl / 4, .5)):
+                confirmed = self.lease
+                started = time.monotonic()
                 try:
-                    self.lease = self.client.renew(self.lease, self.ttl)
+                    if time.monotonic_ns() >= confirmed["expires_at_ns"]:
+                        raise SystemError("lease_lost", "Confirmed control lease expired", 503)
+                    renewed = self.client.renew(confirmed, self.ttl)
+                    # A response received after confirmed authority expired must
+                    # not revive it, even if the server processed the renewal.
+                    if time.monotonic_ns() >= confirmed["expires_at_ns"]:
+                        raise SystemError("lease_lost", "Renewal arrived after confirmed lease expiry", 503)
+                    self.lease = renewed
+                    if time.monotonic() - started >= .5:
+                        self._diagnostic("lease_renewal_slow", confirmed, started)
+                except (OSError, URLError) as exc:
+                    self._diagnostic("lease_renewal_error", confirmed, started, exc)
+                    # Retrying a renewal of the same identity is safe only while
+                    # the last confirmed grant is valid. Never reacquire here.
+                    if time.monotonic_ns() < confirmed["expires_at_ns"]:
+                        continue
+                    self.error = exc
+                    return
                 except Exception as exc:
+                    self._diagnostic("lease_renewal_error", confirmed, started, exc)
                     self.error = exc
                     return
         self.thread = Thread(target=keep, name="metaos-lease-keeper", daemon=True)

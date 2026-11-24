@@ -215,20 +215,32 @@ class Gateway:
         if reason:
             active.record["reason"] = reason
         active.record.update(values, updated_at_ns=time.monotonic_ns())
-        self.store.save(active.record, active.digest)
-        self.store.event("command_update", **active.record)
+        if status is None and reason is None:
+            self.store.progress(active.record, active.digest)
+        else:
+            self.store.save(active.record, active.digest)
+            self.store.event("command_update", **active.record)
 
-    def _stop(self, slot, active, reason, status="cancelled"):
+    @staticmethod
+    def _error_info(exc):
+        return {"exception": type(exc).__name__, "code": getattr(exc, "code", None),
+                "http_status": getattr(exc, "status", None)}
+
+    def _stop(self, slot, active, reason, status="cancelled", execution_error=None):
+        diagnostics = {} if execution_error is None else {"execution_error": self._error_info(execution_error)}
         try:
             evidence = slot.device.stop(reason)
+            if isinstance(evidence, dict):
+                diagnostics["stop"] = evidence
             if not isinstance(evidence, dict) or evidence.get("stopped") is not True:
                 raise RuntimeError("Device did not confirm stopping")
-            self._publish(active, status, reason, result={"stop": evidence,
+            self._publish(active, status, reason, result={**diagnostics,
                 "state": slot.device.read_state(self.clock_id).model_dump(mode="json")})
-        except Exception:
+        except Exception as exc:
+            diagnostics["stop_error"] = self._error_info(exc)
             slot.fault = True
             self.store.fault(slot.descriptor.resource_id, "stop_unconfirmed")
-            self._publish(active, "outcome_unknown", "stop_unconfirmed")
+            self._publish(active, "outcome_unknown", "stop_unconfirmed", result=diagnostics)
 
     def _execute(self, slot, active):
         operation, started = None, time.monotonic()
@@ -255,15 +267,15 @@ class Gateway:
                             result={"state": slot.device.read_state(self.clock_id).model_dump(mode="json")})
                         break
                     # Persist acceptance and terminal results immediately.
-                    # Feedback is sampled at 10 Hz rather than fsyncing at the
-                    # device polling rate and starving renewals on slow disks.
+                    # Feedback updates memory at 10 Hz; a bounded background
+                    # writer samples the log without holding this resource lock.
                     if time.monotonic() - active.last_feedback_at >= .1:
                         self._publish(active, feedback=tick.feedback)
                         active.last_feedback_at = time.monotonic()
                 self.closing.wait(self.tick_s)
-        except Exception:
+        except Exception as exc:
             with slot.lock:
-                self._stop(slot, active, "device_execution_failed", status="failed")
+                self._stop(slot, active, "device_execution_failed", status="failed", execution_error=exc)
         finally:
             with slot.lock:
                 slot.active = None

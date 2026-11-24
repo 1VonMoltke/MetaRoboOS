@@ -434,8 +434,13 @@ def run(directory, output, timeout):
                 dynamic[alias + ".ready_file"] = str(ready)
                 command = [paths["python"], "-I", "-B", "-m", "metaos_runtime", "manage", "--spec", paths["spec"],
                     "--root", paths["root"], "--workspace", str(output / "managed"), "--credentials", str(credentials), "--ready-file", str(ready)]
+                startup_budget = float(desc.get("startup_timeout_s", 120.))
+                if "startup_timeout_s" in desc:
+                    # Leave a margin for manager boot/attach. The worker budget
+                    # must not be silently clipped by the old 75-second limit.
+                    command += ["--worker-start-timeout", str(min(3600., max(1., startup_budget - 15.)))]
                 process = start(alias, command, env)
-                wait_ready(process, lambda: ready.is_file(), 120.)
+                wait_ready(process, lambda: ready.is_file(), startup_budget)
                 if read(output / "managed/instances/main/system.lock.json") != bundle["system_plan"]["lock"]:
                     raise RuntimeError("Started OS lock differs from the built composition")
                 dynamic[alias + ".endpoint"] = read(ready)["endpoint"]

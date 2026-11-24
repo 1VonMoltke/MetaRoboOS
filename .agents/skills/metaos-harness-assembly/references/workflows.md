@@ -101,6 +101,8 @@ prepare 读取现有感知模型与机器人 cache，不隐式下载；可以用
 
 ## E. 自定义外层资源与工作区
 
+RoboCasa 原生初始化超时、Docker 启动对账及容器删除后的日志保留，见 [运行恢复说明](../../../../docs/robocasa-runtime-recovery.md)。启用 `native_startup_timeout_s` 必须使用匹配的新镜像并重建锁；慢启动时显式设置 system 资源的 `startup_timeout_s`（例如 300 秒），使外层与 Worker 等待一致。停止未确认时不得重放动作或直接接续下一条。
+
 已有组件之外的应用或服务，按 [本地装配文档](../../../../docs/local-composition.md) 写资源池：
 
 - 每个 `resource.json` 的 api 为 `metaos.local-resource/v1`；kind 为 system/application/service/asset。v1 要求一个 system、一个 application，其余节点都成为 application 的依赖。

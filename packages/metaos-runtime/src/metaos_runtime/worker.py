@@ -18,6 +18,11 @@ from .gateway import Gateway
 from .process import atomic_json, process_identity
 
 
+class WorkerHTTPServer(ThreadingHTTPServer):
+    # Command/status traffic must not crowd heartbeats out of the accept queue.
+    request_queue_size = 128
+
+
 class WorkerClient:
     def __init__(self, directory, timeout=3.0, manager_id=None):
         self.directory = Path(directory)
@@ -63,6 +68,8 @@ class Authority:
             lost = False
             with self.heartbeat_lock:
                 if self.manager is not None and time.monotonic() - self.heartbeat_at > self.heartbeat_timeout_s:
+                    gap = time.monotonic() - self.heartbeat_at
+                    previous_manager = self.manager
                     self.manager = None
                     self.gateway.suspension_reason = "manager_lost"
                     self.gateway.suspended.set()
@@ -78,6 +85,9 @@ class Authority:
                         self.gateway.suspend("manager_lost")
                     except SystemError as exc:
                         self.gateway.store.event("manager_loss_stop_unconfirmed", error_code=exc.code)
+                    finally:
+                        self.gateway.store.event("manager_heartbeat_lost", manager_id=previous_manager,
+                            gap_s=gap, timeout_s=self.heartbeat_timeout_s)
 
     def invoke(self, method, arguments):
         if method in {"acquire", "renew", "release", "submit", "cancel", "shutdown", "reconcile"}:
@@ -201,7 +211,7 @@ def main():
                 raise SystemError("resource_identity_mismatch", "Worker exports differ from reserved resource identities")
             gateway = Gateway(resources, root / "runtime")
             authority = Authority(gateway, stopping)
-            server = ThreadingHTTPServer(("127.0.0.1", 0), handler_for(authority, token))
+            server = WorkerHTTPServer(("127.0.0.1", 0), handler_for(authority, token))
             server.daemon_threads = True
             thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
             thread.start()

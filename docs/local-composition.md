@@ -180,6 +180,7 @@ my-resources/
 - v1 Bundle 是本地路径引用锁，**不是可搬迁离线发行包**。不复制大型镜像/权重，也不会复制 venv。
 - build 与 run 前校验文件、权重目录及已安装 Python 内容；权重越大，哈希检查越耗时。文件、目录清单或系统输入变化后，旧 Bundle 拒绝运行，需要重新 build。
 - 资源描述与组合声明在 build 时嵌入 Bundle。修改源清单不会悄悄改变已有 Bundle 的组件选择，需重新 build。
+- system 资源可显式设置 `startup_timeout_s`，外层按此等待 Manager 就绪，并传入 `--worker-start-timeout`（总预算减 15 秒，限制在 1–3600 秒）。未配置时保留外层 120 秒、Worker 75 秒默认值。预算会写入 Manager 工作区，resume 沿用原值；运行中 watchdog 和租约时限不受影响。
 - 常规 build/run 不自动更新或安装依赖，不重试设备动作。缺少已安装环境或 DeviceAPI 插件时直接报告；需要先显式 install 本地发行包。
 - `run.json` 的 `application_completed` 仅表示应用退出码为 0。任务是否成功、是否真实模型推理，需要检查原 Harness 的 `result.json` 和 trace；不会由通用 Runner 推断。
 - Ctrl-C、应用非零退出、服务失联或总超时触发清理。注册的应用需遵守前台生命周期，并在终止时清理自己另起 session 的子进程。LIBERO 本地启动桥已将 SIGTERM 转为可执行 finally 清理的中断。

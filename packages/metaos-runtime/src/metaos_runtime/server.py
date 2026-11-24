@@ -232,7 +232,8 @@ def serve(spec, *, root, workspace, credentials, ready_file, lock=None, port=0):
             signal.signal(sig, callback)
 
 
-def manage(*, spec_path, root, workspace, credentials, ready_file, resume=False, instance_id="main", port=0):
+def manage(*, spec_path, root, workspace, credentials, ready_file, resume=False, instance_id="main", port=0,
+           worker_start_timeout_s=None):
     from .composition import load_spec
     from .manager import Manager
     from .process import WorkspaceLock, alive, atomic_json, process_identity
@@ -249,11 +250,17 @@ def manage(*, spec_path, root, workspace, credentials, ready_file, resume=False,
             project_root = Path(settings["project_root"])
             if root is not None and Path(root).resolve() != project_root:
                 raise SystemError("root_changed", "Resume must use the original reviewed project root")
+            original_timeout = settings.get("worker_start_timeout_s", 75.)
+            if worker_start_timeout_s is not None and worker_start_timeout_s != original_timeout:
+                raise SystemError("startup_timeout_changed", "Resume must retain the reviewed worker startup timeout", 400)
+            worker_start_timeout_s = original_timeout
         else:
             if spec_path is None:
                 raise SystemError("spec_required", "A new manager requires --spec", 400)
             project_root = Path(root or Path.cwd()).resolve()
-            atomic_json(workspace / "manager-config.json", {"project_root": str(project_root), "api": "metaos.manager/v1"})
+            worker_start_timeout_s = 75. if worker_start_timeout_s is None else worker_start_timeout_s
+            atomic_json(workspace / "manager-config.json", {"project_root": str(project_root), "api": "metaos.manager/v1",
+                "worker_start_timeout_s": worker_start_timeout_s})
         ready_file = Path(ready_file).absolute()
         if ready_file.exists() or ready_file.is_symlink():
             try:
@@ -264,7 +271,7 @@ def manage(*, spec_path, root, workspace, credentials, ready_file, resume=False,
             if not resume or stale.get("manager_id") != old_process.get("manager_id") or stale.get("workspace") != str(workspace) or alive(old_process.get("identity")):
                 raise SystemError("ready_file_exists", "Refusing to overwrite an unrelated or live ready file")
             ready_file.unlink()
-        manager = Manager(workspace, project_root)
+        manager = Manager(workspace, project_root, worker_start_timeout_s=worker_start_timeout_s)
         stopping = threading.Event()
         previous = {sig: signal.signal(sig, lambda *_: stopping.set()) for sig in (signal.SIGINT, signal.SIGTERM)}
         server, worker, owned = None, None, False

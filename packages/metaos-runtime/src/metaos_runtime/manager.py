@@ -2,6 +2,7 @@
 
 import copy
 import json
+import math
 import re
 import secrets
 import sqlite3
@@ -29,27 +30,70 @@ class Catalog:
         self.db.execute("CREATE TABLE IF NOT EXISTS instances (id TEXT PRIMARY KEY, record TEXT NOT NULL)")
         self.db.execute("CREATE TABLE IF NOT EXISTS routes (id TEXT PRIMARY KEY, instance TEXT NOT NULL, owner TEXT NOT NULL, digest TEXT NOT NULL)")
         self.db.commit()
+        # Publish immutable snapshots only after durable lifecycle/route writes.
+        # Readers and lease routing never wait for SQLite commits or telemetry.
+        self.snapshot_lock = threading.RLock()
+        self._rows = {name: json.loads(raw) for name, raw in self.db.execute("SELECT id,record FROM instances")}
+        self._routes = {name: (instance, owner, digest) for name, instance, owner, digest in
+                        self.db.execute("SELECT id,instance,owner,digest FROM routes")}
+        self._health = {}
 
-    def records(self):
-        with self.lock:
-            return {name: json.loads(raw) for name, raw in self.db.execute("SELECT id,record FROM instances ORDER BY id")}
+    def records(self, *, descriptors=True):
+        with self.snapshot_lock:
+            rows, health = dict(self._rows), dict(self._health)
+        result = {}
+        for name, row in sorted(rows.items()):
+            value = copy.deepcopy(row if descriptors else {k: v for k, v in row.items() if k != "descriptors"})
+            if name in health and row["actual"] == "running":
+                value["last_health"], value["health_updated_at_ns"] = copy.deepcopy(health[name])
+            result[name] = value
+        return result
+
+    def control_state(self, instance_id):
+        with self.snapshot_lock:
+            row = self._rows.get(instance_id)
+            return None if row is None else {k: row.get(k) for k in ("actual", "desired", "generation")}
+
+    def instance_for(self, resource):
+        with self.snapshot_lock:
+            return next((name for name, row in self._rows.items() if resource in row["resource_ids"]), None)
+
+    def update_health(self, instance_id, snapshot, generation=None):
+        # Observations are volatile, not authority. Restart always reclaims and
+        # re-observes the Worker; do not rewrite static multi-MB task catalogs.
+        value = copy.deepcopy(snapshot)
+        with self.snapshot_lock:
+            row = self._rows.get(instance_id)
+            if row is None or row["actual"] != "running" or generation is not None and row["generation"] != generation:
+                return False
+            self._health[instance_id] = (value, time.time_ns())
+        return True
 
     def save(self, row):
         row = copy.deepcopy(row)
         row["updated_at_ns"] = time.time_ns()
-        with self.lock, self.db:
-            self.db.execute("INSERT OR REPLACE INTO instances VALUES (?,?)", (row["id"], json.dumps(row, allow_nan=False)))
-        with self.lock, (self.root / "manager-events.jsonl").open("a") as stream:
-            stream.write(json.dumps({"event": "instance_update", **{k: row.get(k) for k in
-                ("id", "generation", "desired", "actual", "identity", "last_error", "updated_at_ns")}}) + "\n")
+        raw = json.dumps(row, allow_nan=False)
+        started = time.monotonic()
+        with self.lock:
+            with self.db:
+                self.db.execute("INSERT OR REPLACE INTO instances VALUES (?,?)", (row["id"], raw))
+            with self.snapshot_lock:
+                self._rows[row["id"]] = row
+                self._health.pop(row["id"], None)
+            with (self.root / "manager-events.jsonl").open("a") as stream:
+                stream.write(json.dumps({"event": "instance_update", **{k: row.get(k) for k in
+                    ("id", "generation", "desired", "actual", "identity", "last_error", "updated_at_ns")}}) + "\n")
+        elapsed = time.monotonic() - started
+        if elapsed >= .5:
+            print(json.dumps({"event": "catalog_persistence_slow", "instance_id": row["id"],
+                              "elapsed_s": elapsed, "record_bytes": len(raw.encode())}), flush=True)
 
     def route(self, command_id):
-        with self.lock:
-            row = self.db.execute("SELECT instance,owner,digest FROM routes WHERE id=?", (command_id,)).fetchone()
-            return row
+        with self.snapshot_lock:
+            return self._routes.get(command_id)
 
     def bind(self, command_id, instance, owner, digest):
-        with self.lock, self.db:
+        with self.lock:
             row = self.route(command_id)
             if row:
                 if row[1] != owner:
@@ -57,11 +101,18 @@ class Catalog:
                 if row != (instance, owner, digest):
                     raise SystemError("command_conflict", "Command id already identifies another request")
             else:
-                self.db.execute("INSERT INTO routes VALUES (?,?,?,?)", (command_id, instance, owner, digest))
+                with self.db:
+                    self.db.execute("INSERT INTO routes VALUES (?,?,?,?)", (command_id, instance, owner, digest))
+                with self.snapshot_lock:
+                    self._routes[command_id] = (instance, owner, digest)
 
 
 class Manager:
-    def __init__(self, root, project_root):
+    def __init__(self, root, project_root, *, worker_start_timeout_s=75.):
+        if (type(worker_start_timeout_s) not in (int, float) or not math.isfinite(worker_start_timeout_s)
+                or not 1 <= worker_start_timeout_s <= 3600):
+            raise SystemError("invalid_request", "Worker startup timeout must be between 1 and 3600 seconds", 400)
+        self.worker_start_timeout_s = float(worker_start_timeout_s)
         self.root, self.project_root = Path(root), Path(project_root).resolve()
         self.catalog = Catalog(root)
         self.id = uuid.uuid4().hex
@@ -87,7 +138,7 @@ class Manager:
 
     def instances(self):
         rows = []
-        for row in self.catalog.records().values():
+        for row in self.catalog.records(descriptors=False).values():
             rows.append({k: row.get(k) for k in ("id", "generation", "desired", "actual", "identity", "fingerprint",
                 "resource_ids", "last_error", "updated_at_ns", "last_health")})
         return rows
@@ -160,7 +211,7 @@ class Manager:
             row["identity"] = process_identity(process.pid)
             self.catalog.save(row)
             try:
-                self._await_ready(instance_id, 75)
+                self._await_ready(instance_id, self.worker_start_timeout_s)
                 self._attach(instance_id)
             except Exception:
                 terminate(row["identity"], 1)
@@ -225,32 +276,52 @@ class Manager:
     def _monitor(self, instance_id, client):
         stop = threading.Event()
         activated = threading.Event()
+        # Liveness must retry faster than the worker's 1.5s fencing window.
+        # Ordinary RPCs retain their longer budget for device/state requests.
+        heartbeat_client = copy.copy(client)
+        heartbeat_client.timeout = min(getattr(client, "timeout", 3.), .25)
+        generation = getattr(client, "ready", {}).get("generation")
+        def diagnostic(method, exc, **values):
+            print(json.dumps({"event": "monitor_rpc_error", "instance_id": instance_id,
+                "method": method, "error_code": exc.code, "at_ns": time.monotonic_ns(),
+                **values}), flush=True)
         def failed(exc):
+            stop.set()
             row = self.record(instance_id)
             if row["actual"] == "running":
                 row.update(actual="fault", last_error=exc.code)
                 self.catalog.save(row)
-            stop.set()
         def heartbeat():
+            confirmed_at = time.monotonic()
             while not stop.wait(.15) and not self.closing.is_set():
                 try:
-                    client.call("heartbeat", manager_id=self.id)
+                    heartbeat_client.call("heartbeat", manager_id=self.id)
+                    confirmed_at = time.monotonic()
                 except SystemError as exc:
+                    elapsed = time.monotonic() - confirmed_at
+                    diagnostic("heartbeat", exc, since_confirmation_s=elapsed)
+                    if exc.code == "worker_unavailable" and elapsed < 1.0:
+                        continue
                     failed(exc)
                     return
         def health():
+            transport_failures = 0
             while not activated.wait(.1):
                 if stop.is_set() or self.closing.is_set():
                     return
             while not stop.wait(1.) and not self.closing.is_set():
                 try:
                     snapshot = client.call("health")
-                    row = self.record(instance_id)
-                    if row["actual"] != "running" or stop.is_set():
+                    transport_failures = 0
+                    if stop.is_set() or not self.catalog.update_health(instance_id, snapshot, generation):
                         return
-                    row["last_health"] = snapshot
-                    self.catalog.save(row)
                 except SystemError as exc:
+                    transport_failures += 1
+                    diagnostic("health", exc, consecutive_failures=transport_failures)
+                    # One failed observation must not disable healthy heartbeats.
+                    # Two consecutive failures still quarantine a blocked worker.
+                    if exc.code == "worker_unavailable" and transport_failures < 2:
+                        continue
                     failed(exc)
                     return
         threads = [threading.Thread(target=target, name=name + instance_id, daemon=True)
@@ -261,15 +332,17 @@ class Manager:
         return activated
 
     def _client(self, instance_id):
-        row = self.record(instance_id)
-        if row["actual"] != "running" or instance_id not in self.clients:
+        row = self.catalog.control_state(instance_id)
+        monitor = self.monitors.get(instance_id)
+        if (self.closing.is_set() or row is None or row["actual"] != "running" or
+                instance_id not in self.clients or monitor is not None and monitor[0].is_set()):
             raise SystemError("instance_unavailable", "Instance is stopped or requires reconciliation", 503)
         return self.clients[instance_id]
 
     def _instance_for(self, resource):
-        for instance_id, row in self.catalog.records().items():
-            if resource in row["resource_ids"]:
-                return instance_id
+        instance_id = self.catalog.instance_for(resource)
+        if instance_id is not None:
+            return instance_id
         raise SystemError("resource_not_found", "Resource is not registered", 404)
 
     def resources(self):
@@ -342,6 +415,10 @@ class Manager:
 
     def stop(self, instance_id):
         with self.lock:
+            # Fence new forwarding before a potentially slow lifecycle commit.
+            monitor = self.monitors.get(instance_id)
+            if monitor:
+                monitor[0].set()
             row = self.record(instance_id)
             row.update(desired="stopped", actual="stopping")
             self.catalog.save(row)

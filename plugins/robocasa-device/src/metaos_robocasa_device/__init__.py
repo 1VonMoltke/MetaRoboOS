@@ -86,14 +86,59 @@ class RoboCasaDevice:
             self.remove_container()
             raise
 
-    def docker(self, *arguments, timeout=30):
+    def docker(self, *arguments, timeout=None, allow_missing=False):
+        if timeout is None:
+            timeout = 90 if arguments[0] == "run" else 60 if arguments[0] == "rm" else 15
         env = dict(os.environ)
         if self.config.get("docker_host"):
             env["DOCKER_HOST"] = self.config["docker_host"]
-        result = subprocess.run(["docker", *map(str, arguments)], env=env, capture_output=True, text=True, timeout=timeout)
+        started = time.monotonic()
+        try:
+            result = subprocess.run(["docker", *map(str, arguments)], env=env, capture_output=True, text=True, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            self.diagnostic("docker_timeout", operation=arguments[0], timeout_s=timeout,
+                elapsed_s=time.monotonic() - started)
+            raise SystemError("native_runtime_timeout", "Native Docker command timed out; reconcile owned container state", 503) from None
+        if time.monotonic() - started >= 1:
+            self.diagnostic("docker_slow", operation=arguments[0], elapsed_s=time.monotonic() - started)
         if result.returncode:
+            if allow_missing and arguments[0] == "inspect" and (
+                    "No such object:" in result.stderr or "No such container:" in result.stderr):
+                return ""
             raise SystemError("native_runtime_error", "Owned native container operation failed; inspect retained runtime logs", 503)
         return result.stdout.strip()
+
+    def owned_container(self, *, timeout=15):
+        data = self.docker("inspect", self.container["name"], timeout=timeout, allow_missing=True)
+        if not data:
+            return None
+        details = json.loads(data)[0]
+        if (details.get("Name") != "/" + self.container["name"]
+                or details["Config"].get("Labels", {}).get("metaos.owner") != self.container["owner"]
+                or details["Image"] != self.container["image"]
+                or self.container.get("container_id") not in {None, details["Id"]}):
+            raise SystemError("native_identity_changed", "Refusing a native container with different ownership", 503)
+        return details
+
+    def reconcile_launch(self, timeout_s=45):
+        # A timed-out CLI can leave an accepted daemon-side create/start. Query
+        # the same owned identity; never replay docker run or start a second one.
+        end = time.monotonic() + timeout_s
+        while time.monotonic() < end:
+            try:
+                details = self.owned_container(timeout=min(15, max(.01, end - time.monotonic())))
+                if details:
+                    state = details["State"]
+                    if state.get("Running") is True:
+                        self.diagnostic("docker_launch_reconciled", container_id=details["Id"])
+                        return details["Id"]
+                    if state.get("Status") in {"exited", "dead", "removing"}:
+                        raise SystemError("native_exited", "Owned native container exited during startup", 503)
+            except SystemError as exc:
+                if exc.code not in {"native_runtime_timeout", "native_runtime_error"}:
+                    raise
+            time.sleep(min(.25, max(0, end - time.monotonic())))
+        raise SystemError("native_launch_unconfirmed", "Native Docker startup remains unconfirmed; no command was replayed", 503)
 
     def journal(self, value):
         fd, path = tempfile.mkstemp(prefix=".native-", dir=self.workspace)
@@ -132,7 +177,14 @@ class RoboCasaDevice:
             "--env", "OMP_NUM_THREADS=1", "--env", "OPENBLAS_NUM_THREADS=1", "--env", "MKL_NUM_THREADS=1"]
         if self.config.get("vla_endpoint"):
             args += ["--env", "ROBORSI_ROBOCASA_VLA_ENDPOINT=" + self.config["vla_endpoint"]]
-        args += ["--entrypoint", "python", image, "-m", "roborsi.evaluation.service_host",
+        startup = self.config.get("native_startup_timeout_s")
+        if startup is not None:
+            diagnostics = (self.workspace / "native-diagnostics").resolve()
+            diagnostics.mkdir(mode=0o700)
+            args += ["--mount", "type=bind,source=" + str(diagnostics) + ",target=/tmp/metaos-native-logs",
+                     "--env", "METAOS_ROBOCASA_STARTUP_TIMEOUT_S=" + str(startup)]
+        entrypoint = ["/opt/metaos/native_startup.py"] if startup is not None else ["-m", "roborsi.evaluation.service_host"]
+        args += ["--entrypoint", "python", image, *entrypoint,
             "--kind", "benchmark", "--factory", "robots.robocasa.benchmark_service:make_robocasa365_benchmark",
             "--host", "127.0.0.1", "--port", str(port)]
         # Write ownership before launching so manager cleanup can find a container
@@ -140,7 +192,12 @@ class RoboCasaDevice:
         journal = {"name": name, "owner": owner, "image": image, "docker_host": self.config.get("docker_host"), "container_id": None}
         self.journal(journal)
         self.container = journal
-        journal["container_id"] = self.docker(*args)
+        try:
+            journal["container_id"] = self.docker(*args)
+        except SystemError as exc:
+            if exc.code != "native_runtime_timeout":
+                raise
+            journal["container_id"] = self.reconcile_launch()
         self.journal(journal)
         end = time.monotonic() + 45
         while True:
@@ -156,16 +213,28 @@ class RoboCasaDevice:
         if not self.container:
             return
         try:
-            ids = self.docker("ps", "-aq", "--no-trunc", "--filter", "name=^/" + self.container["name"] + "$")
-            if not ids:
+            details = self.owned_container()
+            if details is None:
                 return
-            details = json.loads(self.docker("inspect", self.container["name"]))[0]
-            if (details["Config"].get("Labels", {}).get("metaos.owner") != self.container["owner"] or details["Image"] != self.container["image"]
-                    or self.container.get("container_id") not in {None, details["Id"]}):
-                raise SystemError("native_identity_changed", "Refusing to remove an unowned native container", 503)
-            log = self.docker("logs", self.container["name"])
-            (self.workspace / "native-container.log").write_text(log)
-            self.docker("rm", "--force", details["Id"])
+            # Docker emits Python diagnostics on stderr as well as stdout.
+            env = dict(os.environ)
+            if self.config.get("docker_host"):
+                env["DOCKER_HOST"] = self.config["docker_host"]
+            try:
+                captured = subprocess.run(["docker", "logs", self.container["name"]],
+                    env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=5)
+                if captured.returncode == 0:
+                    (self.workspace / "native-container.log").write_text(captured.stdout)
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                self.diagnostic("docker_log_capture_failed", error_type=type(exc).__name__)
+            try:
+                self.docker("rm", "--force", details["Id"])
+            except SystemError as exc:
+                if exc.code != "native_runtime_timeout":
+                    raise
+                # Removal may also complete after its CLI times out.
+                if self.owned_container() is not None:
+                    raise
         except SystemError:
             # Preserve the ownership journal for manager-side diagnosis/cleanup.
             raise
@@ -183,7 +252,26 @@ class RoboCasaDevice:
                     raise SystemError("artifact_too_large", "Native reply exceeds supported size", 503)
                 return data if binary else json.loads(data)
         except HTTPError as exc:
+            # Preserve selected native error fields before teardown. No headers,
+            # tokens, observations or arbitrary server messages enter this log.
+            try:
+                body = json.loads(exc.read(65537))
+                error = body.get("error", {})
+                details = error.get("details", {})
+                self.diagnostic("native_http_error", method=method, path=path, http_status=exc.code,
+                    native_code=error.get("code"), native_exception=details.get("exception"),
+                    native_operation=details.get("operation"))
+            except (OSError, ValueError, TypeError, AttributeError):
+                pass
             raise SystemError("native_request_rejected", "Native benchmark rejected the requested operation", exc.code) from None
+
+    def diagnostic(self, event, **values):
+        try:
+            with (self.workspace / "native-errors.jsonl").open("a") as stream:
+                stream.write(json.dumps({"event": event, "time_ns": time.time_ns(),
+                    "episode_id": self.episode_id, **values}, allow_nan=False) + "\n")
+        except (OSError, ValueError):
+            pass  # Diagnostic failure must not replace the execution error.
 
     def watch_health(self):
         while not self.stopping.wait(.25):
@@ -355,6 +443,11 @@ class RoboCasaDevice:
             state = self.request("GET", self.episode_path(), timeout=1)
             if state["state"] in {"cancelled", "closed", "completed", "failed"}:
                 if state.get("error"):
+                    error = state["error"]
+                    details = error.get("details", {})
+                    self.diagnostic("native_stop_failed_episode", native_state=state["state"],
+                        native_code=error.get("code"), native_exception=details.get("exception"),
+                        native_operation=details.get("operation"))
                     return {"stopped": False, "reason": reason, "episode_id": self.episode_id,
                         "native_state": state["state"], "native_error_code": state["error"].get("code")}
                 break
@@ -390,6 +483,7 @@ class Provider:
                 "gpu_device": {"type": "integer", "minimum": 0},
                 "docker_host": {"type": "string", "pattern": "^unix:///"},
                 "cells": {"enum": ["all", "seed1"]},
+                "native_startup_timeout_s": {"type": "number", "minimum": 600, "maximum": 1800},
                 "vla_endpoint": {"type": "string", "pattern": "^http://127\\.0\\.0\\.1:[0-9]+/?$"}}})
 
     def describe(self):
