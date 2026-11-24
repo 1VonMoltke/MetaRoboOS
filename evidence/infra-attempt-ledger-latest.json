@@ -1,0 +1,11 @@
+{
+  "created_at": "2026-11-24T07:53:21.309206+00:00",
+  "status": "passed",
+  "scope": "P0-2 ledger foundation only; executor/provider/CLI integration is pending",
+  "total_passed": 29,
+  "summary": "/data3/xzx/MetaRoboOS/work/infra-campaign-20261124/validation-summary.json",
+  "summary_sha256": "2bf8c80e2c46315124e3986704f4363c426b74a1364438d59bf7adfb095ae1ec",
+  "wheel_sha256": "18b26c70865eeb91b7a5d29453eba1dcf2664dd051a117402ff0e93d765161f5",
+  "source_verified": true,
+  "gpu_evaluation": false
+}
