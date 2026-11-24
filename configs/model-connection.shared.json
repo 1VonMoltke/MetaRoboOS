@@ -1,0 +1,16 @@
+{
+  "api": "metaos.model-connection/v1",
+  "endpoint": "http://127.0.0.1:18000/v1",
+  "model": "served-model-id",
+  "api_key_env": "OPENAI_API_KEY",
+  "health_path": "/health",
+  "policy": {
+    "startup_timeout_s": 30,
+    "outage_timeout_s": 15,
+    "request_timeout_s": 3,
+    "retry_interval_s": 0.5,
+    "poll_interval_s": 2,
+    "cleanup_timeout_s": 5,
+    "max_tunnel_starts": 3
+  }
+}

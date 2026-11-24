@@ -82,9 +82,29 @@ def inputs(config):
         raise ValueError("ICL release checksum manifest changed")
     paths = [bundle_dir / "bundle.json", bundle_dir / "system.lock.json", Path(config["composer"]),
              Path(config["panel"]), catalog_path, model_source]
+    connections = {}
+    for alias, node in bundle["components"].items():
+        desc = node["descriptor"]
+        if "metaos.model-connection/v1" not in desc.get("provides", []):
+            continue
+        declaration = read(Path(node["paths"]["config"]["path"]))
+        llm = read(retained(source, "agent.json")).get("runtime", {}).get("llm", {})
+        system_node = bundle["components"][bundle["system"]]
+        if (desc.get("kind") != "service" or declaration.get("api") != "metaos.model-connection/v1"
+                or declaration.get("api_key_env") != "OPENAI_API_KEY"
+                or declaration.get("endpoint") != llm.get("base_url", "").rstrip("/")
+                or declaration.get("model") != llm.get("model")
+                or desc.get("outputs", {}).get("connection_fingerprint") != digest(declaration)
+                or not any(target == alias and system_node["descriptor"]["requires"][port] == "metaos.model-connection/v1"
+                    for port, target in system_node["bindings"].items())
+                or not any(target == alias and app["descriptor"]["requires"][port] == "model.chat/v1"
+                    for port, target in app["bindings"].items())):
+            raise ValueError("Connection differs from the native model or startup dependency")
+        connections[alias] = {"config_fingerprint": digest(declaration),
+            "model": declaration["model"], "endpoint": declaration["endpoint"]}
     return {"bundle_fingerprint": bundle["fingerprint"], "inputs": {str(p): sha(p) for p in paths},
         "agent_config_sha256": config["agent_config_sha256"], "cases": cases,
-        "device": device, "context_alias": context_alias, "icl_revision": revision,
+        "device": device, "context_alias": context_alias, "icl_revision": revision, "connections": connections,
         "icl_checksums_sha256": checksums, "icl_case_map": index["case_map"], "policy": {
             "timeout_s": config.get("timeout_s", 14400), "recovery": "observe_only", "score": "native_state_success"}}
 
@@ -152,9 +172,14 @@ class LocalExecutor:
         app = bundle["components"][bundle["application"]]
         source = bundle["components"][self.expected["context_alias"]]["paths"]["source"]["path"]
         checked = subprocess.run([app["paths"]["python"]["path"], "-I", "-B", "-c",
-            "from metaos_robocasa_harness.agent_service import load_config;import sys;print(load_config(sys.argv[1]).fingerprint)",
+            "from metaos_robocasa_harness.agent_service import load_config;import sys,json;"
+            "c=load_config(sys.argv[1]);m=c.document.get('runtime',{}).get('llm',{});"
+            "print(json.dumps({'fingerprint':c.fingerprint,'model':m.get('model'),'endpoint':m.get('base_url','').rstrip('/')}))",
             str(Path(source) / "agent.json")], env=local["environment"](), capture_output=True, text=True, timeout=120)
-        if checked.returncode or checked.stdout.strip() != self.expected["agent_config_sha256"]:
+        loaded = json.loads(checked.stdout) if checked.returncode == 0 else {}
+        if (loaded.get("fingerprint") != self.expected["agent_config_sha256"] or any(
+                loaded.get("model") != c["model"] or loaded.get("endpoint") != c["endpoint"]
+                for c in self.expected["connections"].values())):
             raise ValueError("Native Agent configuration identity differs")
 
     @staticmethod
@@ -279,9 +304,16 @@ class LocalExecutor:
                 if item not in known:
                     known.append(item)
             run = root / "run"
+            service_reports = {}
+            for alias, node in bundle.get("components", {}).items():
+                if "cleanup_report" in node["descriptor"]:
+                    local = self._local()
+                    context = local["context_for"](bundle, alias, {"run.directory": str(run)})
+                    report = Path(local["render"](node["descriptor"]["cleanup_report"], context))
+                    service_reports[alias] = str(report.relative_to(run))
             resources = observe(run, image=self.expected["device"]["image"],
                 docker_host=self.expected["device"].get("docker_host"), bundle_fingerprint=episode["fingerprint"],
-                known_resources=known)
+                known_resources=known, services=service_reports, system_alias=bundle.get("system"))
             if launch["state"] != "launched" or launch.get("identity") is None or (root / "supervisor.json").exists():
                 resources["confirmed"] = False
                 resources["errors"].append("launch_or_supervisor_unconfirmed")

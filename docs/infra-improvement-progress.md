@@ -10,7 +10,7 @@
 | P0-2 | 可复用 campaign/attempt 事务状态机 | ledger、通用编排器/CLI 和 RoboCasa executor/provider 已实现；CPU 与历史产物验证通过，未新跑 GPU 仿真 | [attempt 契约](campaign-attempts.md)、[编排器验收](../evidence/infra-campaign-runner-latest.json)、[RoboCasa 验收](../evidence/infra-robocasa-campaign-latest.json)；独立评分/清理、跨重启预算、崩溃持锁、真实模板派生与 68 条原生证据只读核验 |
 | P0-3 | 统一首错和资源证据 | 核心实现与 CPU/进程/Docker 验证完成；未新跑 GPU 仿真 | [诊断契约](diagnostic-evidence.md)、[验收索引](../evidence/infra-diagnostics-latest.json)；263 项回归、真实 Manager/Worker 首错与停止子错留存、离线安全导出、七个发行包的源码/wheel/安装字节核对 |
 | P1-1 | 控制路径延迟与持续故障注入 | 核心实现与独立 Worker CPU 故障回归完成 | [控制通信契约](control-latency.md)、[验收索引](../evidence/infra-control-latest.json)；202 项回归及最终 6 项定向复核，日志/目录写入入口阻塞超过 TTL、周期丢回复、真实心跳/租约到期及精确到期边界 |
-| P1-2 | 声明式模型连接资源 | 待实现 | 故障分类、有界恢复、只管理拥有的隧道，保持共享服务 |
+| P1-2 | 声明式模型连接资源 | 核心实现、真实 OpenSSH/CPU 装配和实际 RoboCasa 模板派生验证完成 | [连接契约](model-connection.md)、[验收索引](../evidence/infra-connection-latest.json)；135 项回归、50 个进程身份确认退出、启动前 gate/清理审计；未新跑 GPU 仿真 |
 | P1-3 | 存储准入与指标 | 待实现 | 输出盘及 Docker 盘空间、inode、I/O 延迟，水位和日志上限 |
 | P1-4 | 冻结实验政策 | 待实现 | 每次 attempt 固定模型/ICL/镜像/包/代码/重试/预算，变更产生 revision，分段披露 |
 | P2 | 预检、诊断导出、Skills | 已有离线安全导出及诊断契约指导；完整预检与资源探针待完善 | 可复用 CLI、安全诊断包、运行身份与证据索引、开发指导 |
@@ -44,6 +44,16 @@ Worker 在心跳和控制 RPC 入口检查权限期限，阻止迟到心跳在 w
 
 这些是指定 CPU 故障下的验证，不是硬实时或任意拥塞保证。权威 SQLite 提交、设备不合作或操作系统长时间不调度的阻塞不能通过异步遥测消除；共享清理预算和故障隔离仍须保留。
 
-## 下一阶段：P1-2
+## 已交付：P1-2
 
-继续推进声明式模型连接资源，再完成存储准入/指标和实验政策冻结；完整 P2 预检、资源探针与 Skills 工作流继续保留。新事务化 RoboCasa executor 的实际 GPU episode 验收仍未完成，CPU 和历史证据核验不能替代它。
+独立包 `metaos-model-connection` 复用现有 service 资源，支持共享 API 观察和本次拥有的前台 OpenSSH。离线 validate/resource/attach 与运行期 GET health/models 探测分开；拒绝重定向，区分本地监听、转发、服务、鉴权、模型 ID、SSH 主机密钥/认证及预算错误。初次连接和连续中断使用固定预算，SSH 启动次数有总上限；只替换自己的已退出子进程，不接管共享隧道，不重发推理或动作。最初连续故障和最后探测结果分别保留，暂态恢复不写执行失败。
+
+`attach-robocasa` 从已有 Bundle 派生独立 resources/Bundle，匹配原生 agent.json 的模型、端点和凭据变量，给 system 添加连接依赖使 readiness 先于 OS。运行 preflight 另核对解析后的原生配置；原资产、OS plan 与历史环境保持不变。composer 在 Popen 前同步、原子保存启动边界；只有明确尚未启动且无既有 OS 资源证据时免除 shutdown 要求。服务的可选 cleanup_report 由 composer 和独立 RoboCasa auditor 核对 owner/子进程，缺报告、强杀、未知启动区间均不能算清理成功。终止连接错误接入统一诊断，缺少因果证据时不覆盖已有 Agent 错误分类。
+
+7 组共 135 项回归通过，无跳过；覆盖真实隔离 sshd 的转发、重连、主机密钥和认证拒绝、共享端口保护、总重启上限、取消和强杀未确认。真实 CPU Manager/Worker 组合完成正常动作/取消/租约到期，运行期持续连接失败会停止应用。实际 RoboCasa 模板派生及原生配置解析通过，缺凭据时零 attempt；未联系远程模型或启动 GPU。两个变更发行包的源码/wheel/wheelhouse/安装字节一致，之前阶段索引及 wheel 未变；50 个记录的进程身份确认退出，未发现携带测试工作区参数的遗留子进程。首次开发中的两个失败及最终通过证据分别保留，未修改历史环境。
+
+health/models 通过不证明权重身份、图像/工具协议或推理性能；DNS 和部分底层 connect/TLS 行为仍受操作系统约束。新事务化 RoboCasa executor 的实际 GPU episode 验收仍未完成。
+
+## 下一阶段：P1-3
+
+继续完成输出盘与 Docker 数据盘的存储准入/指标，随后冻结实验政策；完整 P2 预检、资源探针与 Skills 工作流继续保留。CPU 和历史证据核验不能替代新 GPU 测评。

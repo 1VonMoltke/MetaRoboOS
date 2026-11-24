@@ -1,0 +1,33 @@
+{
+  "created_at": "2026-11-24T11:00:49.592748+00:00",
+  "status": "passed",
+  "scope": "P1-2 declarative model connection, real loopback OpenSSH and CPU composition; actual RoboCasa Bundle derivation only",
+  "total_passed": 135,
+  "gpu_evaluation": false,
+  "artifacts": {
+    "summary": "/data2/xzx/MetaRoboOS/infra-connection-20261124/validation-summary.json",
+    "source_verification": "/data2/xzx/MetaRoboOS/infra-connection-20261124/source-verification.json",
+    "template_qualification": "/data2/xzx/MetaRoboOS/infra-connection-20261124/template-qualification.json",
+    "owned_processes": "/data2/xzx/MetaRoboOS/infra-connection-20261124/owned-processes.json",
+    "connection_scenarios": "/data2/xzx/MetaRoboOS/infra-connection-20261124/connection-scenarios.json",
+    "build_script": "/data2/xzx/MetaRoboOS/infra-connection-20261124/build.py",
+    "test_script": "/data2/xzx/MetaRoboOS/infra-connection-20261124/qualify.py",
+    "template_script": "/data2/xzx/MetaRoboOS/infra-connection-20261124/qualify_template.py",
+    "verification_script": "/data2/xzx/MetaRoboOS/infra-connection-20261124/verify.py",
+    "contract": "/data2/xzx/MetaRoboOS/infra-connection-20261124/model-connection-contract.md",
+    "development_failure_log": "/data2/xzx/MetaRoboOS/infra-connection-20261124/connection-development.log"
+  },
+  "sha256": {
+    "summary": "3bc3b5657663707e316a987a1c947277cdbcd7c288f67a07c2c0d84bed084926",
+    "source_verification": "0cbd68d98dc9eb285e2645942786ef55c9c72f21a5d5d786929656fad889c780",
+    "template_qualification": "e955692ff91d2dd2c4ac53ffc0524df8b56fe93e3d36960a4c779e328648c45d",
+    "owned_processes": "5bbef46ed2c16c17a174594a759ce3910a72e3d5f778ecd08fc609c45dafbbce",
+    "connection_scenarios": "017aadceb2abdfa72d2473c7cd34fc784639f82f8fce8ee21a16650fcc73aca0",
+    "build_script": "71e65efceb6390fccf9e59856b86cf0239d857b0aaf38ff303b3a53f0d41c72f",
+    "test_script": "2febd0d4c3cc33c2c0ab81c59e3ea16e2d9e4c891b2920074213d256006763f7",
+    "template_script": "9a8018763a9761f8a4c7b361b674012b2addfb063c1b75c11a3176fb8f200bd2",
+    "verification_script": "cbdb7e6e560d6960603188b9c88460da1b6062ce7de2b069377c5e62f44a7c9c",
+    "contract": "dbe75fb97e0e6da56502cb113f83bb66ee287d35170661320dcadb5514c95526",
+    "development_failure_log": "8200867da2205326d7210b8e22ed28884ee57811f23453c095d9acf15047b8b5"
+  }
+}

@@ -178,6 +178,50 @@ class ResourceTests(unittest.TestCase):
         (self.run / "run.json").unlink()
         self.assertIs(self.observe()["confirmed"], False)
 
+    def test_declared_service_requires_owned_marker_and_independent_child_absence(self):
+        outer = read(self.run / "run.json")
+        outer["processes"].append({"alias": "connection", "pid": DEAD["pid"], "identity": DEAD})
+        write(self.run / "run.json", outer)
+        reports = {"connection": "connections/model/cleanup.json"}
+        def audit():
+            return observe(self.run, image=IMAGE, docker_host=None, bundle_fingerprint="f" * 64, services=reports)
+        self.assertFalse(audit()["confirmed"])
+        marker = {"api": "metaos.service-cleanup/v1", "owner": DEAD, "cleanup_confirmed": True,
+            "forced": False, "resources": [{"kind": "process", "identity": DEAD, "pid": DEAD["pid"],
+                "state": "exited", "exit_code": 0, "forced": False, "stop_confirmed": True}]}
+        path = self.run / reports["connection"]
+        write(path, marker)
+        self.assertTrue(audit()["confirmed"])
+        from metaos_runtime.process import process_identity
+        marker["resources"][0].update(identity=process_identity(), pid=os.getpid())
+        write(path, marker)
+        self.assertIn("owned_process_active", audit()["errors"])
+        marker["resources"] = []
+        marker["owner"] = {**DEAD, "start_ticks": "2"}
+        write(path, marker)
+        self.assertFalse(audit()["confirmed"])
+
+    def test_pre_os_failure_requires_durable_nonlaunch_boundary(self):
+        import shutil
+        shutil.rmtree(self.run / "managed")
+        outer = read(self.run / "run.json")
+        outer.update(system_shutdown=None, system_not_started=True,
+            launches={"system": {"state": "not_attempted"}},
+            processes=[{"alias": "connection", "pid": DEAD["pid"], "identity": DEAD}],
+            cleanup=[{"alias": "connection", "exit_code": 2, "forced": False}])
+        write(self.run / "run.json", outer)
+        def audit():
+            return observe(self.run, image=IMAGE, docker_host=None, bundle_fingerprint="f" * 64, system_alias="system")
+        self.assertTrue(audit()["confirmed"])
+        for state in ("spawning", "started", None):
+            outer["launches"]["system"]["state"] = state
+            write(self.run / "run.json", outer)
+            self.assertFalse(audit()["confirmed"])
+        outer["launches"]["system"]["state"] = "not_attempted"
+        write(self.run / "run.json", outer)
+        (self.run / "managed").mkdir()
+        self.assertFalse(audit()["confirmed"])
+
     def test_container_observation_never_removes_or_restarts(self):
         row = {"name": "metaos-robocasa-" + "a" * 16, "owner": "b" * 32, "image": IMAGE, "docker_host": None,
                "container_id": "c" * 64}
@@ -295,6 +339,30 @@ class ExecutorRecoveryTests(unittest.TestCase):
         self.assertEqual(observation.error.category, "agent")
         self.assertFalse(observation.error.retryable)
         self.assertNotIn("do-not-copy", observation.error.evidence_path.read_text())
+
+    def test_terminal_connection_evidence_is_infra_without_reclassifying_other_agent_errors(self):
+        from metaos_diagnostics import append_error, error
+        self.setup_episode()
+        path = self.root / "run/results/fixture/single-task/result.json"
+        result = read(path)
+        result.update(status="agent_error", success=False, error={"code": "agent_error", "details": {"stage": "agent.act"}})
+        write(path, result)
+        observation = self.executor.reconcile(self.context)
+        self.assertEqual(observation.error.category, "agent")
+        connection_path = self.root / "run/connections/model/diagnostics.jsonl"
+        connection_path.parent.mkdir(parents=True)
+        append_error(connection_path, error("model.connection", "tunnel_forward_failed", retryable=True))
+        observation = self.executor.reconcile(self.context)
+        self.assertEqual(observation.error.category, "agent")
+        self.assertIn("run/connections/model/diagnostics.jsonl", read(observation.error.evidence_path)["sources"])
+        outer = read(self.root / "run/run.json")
+        outer["execution_error"] = error("service.run", "composition_failed")
+        write(self.root / "run/run.json", outer)
+        observation = self.executor.reconcile(self.context)
+        self.assertEqual(observation.error.code, "tunnel_forward_failed")
+        self.assertEqual(observation.error.category, "infrastructure")
+        self.assertTrue(observation.error.retryable)
+        self.assertIn("run/connections/model/diagnostics.jsonl", read(observation.error.evidence_path)["sources"])
 
     def test_starting_gap_and_missing_launch_journal_do_not_allow_retry(self):
         self.setup_episode(state="spawning")

@@ -2,6 +2,8 @@
 
 启动、停止预算字段及确认规则见 [生命周期预算](lifecycle-budgets.md)。system 外层清理预算必须覆盖 Worker、原生资源回收和 supervisor 余量；`--resume` 保留原预算。
 
+模型 API 可使用独立的 [声明式连接 service](model-connection.md)，支持共享端点观察和本次拥有的 SSH 隧道。绑定到 system 外层依赖后，连接就绪检查先于设备启动；该模块不重发推理或设备动作。
+
 RoboCasa365 的独立资源池生成与相同 `plan/build/verify/run` 接口见 [RoboCasa 接入](robocasa-integration.md)。本次仅完成协议与构建验证，尚未运行真实 RoboCasa 任务。
 
 更新日期：2026-11-06。入口：项目根目录的 `./metaos-local`，只依赖 Python 3.10+ 标准库，使用 Linux 进程管理。
@@ -111,6 +113,10 @@ my-resources/
 - `{run.directory}`、`{run.credentials}`、`{run.store}`：本次工作区位置。
 
 只能引用自身及依赖图中的资源。输出可以引用本资源路径或已绑定资源；不会进行 shell 展开。`env` 只声明要转交给该进程的环境变量名字，其值不写入 Bundle 或运行记录。资源发布者与命令本身属于受信本地代码，v1 不提供恶意插件沙箱。
+
+拥有额外子进程的 service 可声明 `cleanup_report`，值为 run 目录内的关闭报告路径模板。装配器在该 service 退出后校验 `metaos.service-cleanup/v1` 的 owner、普通文件范围、子进程退出和强制终止标记；缺失或未确认会使整个运行保持清理未确认。未声明该字段的既有 service 行为不变。具体格式见 [连接模块](model-connection.md)。
+
+`run.json.launches` 在 Popen 前同步提交 `spawning`，随后记录 `started` 或明确的 `not_launched`。只有尚未尝试启动 OS、没有其进程或 managed 工作区时，才能用 `system_not_started` 证明无需 OS shutdown；缺日志或 `spawning` 不构成未启动证明。
 
 ## 4. 使用现有模型 API 运行 LIBERO
 

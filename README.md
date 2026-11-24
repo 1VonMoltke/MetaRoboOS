@@ -183,6 +183,7 @@ work/              本机生成的环境、Bundle 与实验结果（Git 忽略�
 | SenseNova-RoboRSI 模型接入 | [API 实验](docs/libero-api-experiment.md) |
 | RoboCasa 接入 | [RoboCasa365 Target50](docs/robocasa-integration.md) |
 | 事务化批量运行 | [campaign/attempt](docs/campaign-attempts.md) · [RoboCasa executor](docs/robocasa-campaign.md) |
+| 模型 API 与 SSH 连接 | [声明式连接、启动前检查与有界恢复](docs/model-connection.md) |
 | 故障诊断与改进 | [首错与安全导出](docs/diagnostic-evidence.md) · [控制通信与故障注入](docs/control-latency.md) · [基础设施改进进度](docs/infra-improvement-progress.md) |
 | 长期架构设计 | [MetaOS](MetaOS.md) · [Harness 设计](docs/harness-architecture.md) |
 

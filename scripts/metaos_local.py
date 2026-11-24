@@ -226,6 +226,8 @@ def compose(spec_path, resources):
             argv(desc.get("command"), {key: "placeholder" for x in desc.get("command", []) if isinstance(x, str) for key in TOKEN.findall(x)})
         if desc["kind"] == "service" and not all(isinstance(desc.get(key), str) for key in ("health_url", "endpoint")):
             raise ValueError("Service needs health_url and endpoint")
+        if "cleanup_report" in desc and (desc["kind"] != "service" or not isinstance(desc["cleanup_report"], str)):
+            raise ValueError("Only services may declare a cleanup_report template")
         startup = float(desc.get("startup_timeout_s", 300.))
         if not math.isfinite(startup) or not 0 < startup <= 86400:
             raise ValueError("Invalid service startup timeout")
@@ -281,7 +283,7 @@ def validate_templates(bundle):
         context = context_for(bundle, alias, dynamic)
         if "command" in desc:
             argv(desc["command"], context)
-        for key in ("health_url", "endpoint"):
+        for key in ("health_url", "endpoint", "cleanup_report"):
             if key in desc:
                 render(desc[key], context)
 
@@ -405,6 +407,49 @@ def cleanup_budget(desc):
     return float(value)
 
 
+def service_cleanup(desc, context, output, process):
+    """Validate a declared child-owning service's closure, without signaling it."""
+    result = {"confirmed": False}
+    try:
+        path = Path(render(desc["cleanup_report"], context)).absolute()
+        if not path.is_relative_to(output) or any(p.is_symlink() for p in (path, *path.parents)):
+            raise ValueError
+        if not path.is_file() or path.stat().st_size > 1024 * 1024 or not process["identity"]:
+            raise ValueError
+        marker = read(path)
+        owner = {"pid": process["pid"], "start_ticks": str(process["identity"][0]),
+            "boot_id": str(process["identity"][1]).strip()}
+        if (not isinstance(marker, dict) or marker.get("api") != "metaos.service-cleanup/v1" or marker.get("owner") != owner
+                or marker.get("cleanup_confirmed") is not True or marker.get("forced") is not False
+                or not isinstance(marker.get("resources"), list)):
+            raise ValueError
+        resources = []
+        for row in marker["resources"]:
+            if (not isinstance(row, dict) or row.get("kind") != "process"
+                    or row.get("stop_confirmed") is not True or row.get("forced") is not False):
+                raise ValueError
+            identity = row.get("identity")
+            if row.get("state") == "not_launched":
+                if identity is not None or row.get("pid") is not None:
+                    raise ValueError
+            else:
+                if (row.get("state") != "exited" or type(row.get("exit_code")) is not int
+                        or type(row.get("pid")) is not int or row["pid"] <= 0):
+                    raise ValueError
+                if identity is not None:
+                    current = proc_identity(row["pid"])
+                    if (not isinstance(identity, dict) or set(identity) != {"pid", "start_ticks", "boot_id"} or identity["pid"] != row["pid"]
+                            or not isinstance(identity["start_ticks"], str) or not isinstance(identity["boot_id"], str)
+                            or current and (str(current[0]), str(current[1]).strip()) == (identity["start_ticks"], identity["boot_id"])):
+                        raise ValueError
+            resources.append({k: row.get(k) for k in ("kind", "state", "pid", "identity", "exit_code", "forced", "stop_confirmed")})
+        result.update(confirmed=True, path=str(path.relative_to(output)), sha256=sha(path),
+            owner=owner, resources=resources)
+    except (OSError, ValueError, TypeError, KeyError):
+        result["error_code"] = "service_cleanup_unconfirmed"
+    return result
+
+
 def run(directory, output, timeout):
     bundle = verify(directory)
     if not 0 < timeout <= 86400:
@@ -421,7 +466,28 @@ def run(directory, output, timeout):
     dynamic = {"run.directory": str(output), "run.credentials": str(credentials), "run.store": str(output / "results")}
     processes, streams = [], []
     report = {"status": "starting", "bundle_fingerprint": bundle["fingerprint"], "model_inference": "not_asserted",
-        "output": str(output), "processes": [], "cleanup": []}
+        "output": str(output), "processes": [], "cleanup": [],
+        "launches": {alias: {"state": "not_attempted"} for alias, node in bundle["components"].items()
+            if node["descriptor"]["kind"] != "asset"}}
+    def record():
+        temporary = None
+        try:
+            with tempfile.NamedTemporaryFile(mode="w", dir=output, prefix=".run-", delete=False) as stream:
+                temporary = Path(stream.name)
+                json.dump(report, stream, ensure_ascii=False, allow_nan=False, indent=2)
+                stream.write("\n")
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary, output / "run.json")
+            fd = os.open(output, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
+    record()
     end = time.monotonic() + timeout
     cancelled = threading.Event()
     previous_signals = {}
@@ -437,11 +503,21 @@ def run(directory, output, timeout):
     def start(alias, command, env):
         stream = (output / (alias + ".log")).open("w")
         streams.append(stream)
-        process = subprocess.Popen(command, cwd=output, env=env, stdout=stream, stderr=subprocess.STDOUT, start_new_session=True)
+        # Persist the ambiguous spawn boundary before Popen. Missing process
+        # journals alone never establish that the OS/children were not started.
+        report["launches"][alias]["state"] = "spawning"
+        record()
+        try:
+            process = subprocess.Popen(command, cwd=output, env=env, stdout=stream, stderr=subprocess.STDOUT, start_new_session=True)
+        except OSError:
+            report["launches"][alias]["state"] = "not_launched"
+            record()
+            raise
         row = {"alias": alias, "pid": process.pid, "identity": proc_identity(process.pid)}
         report["processes"].append(row)
+        report["launches"][alias]["state"] = "started"
         processes.append((alias, process, row["identity"]))
-        write(output / "run.json", report)
+        record()
         return process
     def wait_ready(process, probe, budget):
         deadline = min(end, time.monotonic() + budget)
@@ -505,10 +581,11 @@ def run(directory, output, timeout):
                 process = start(alias, argv(desc["command"], context_for(bundle, alias, dynamic)), env)
                 phase = "application.run"
                 report["status"] = "running"
-                write(output / "run.json", report)
+                record()
                 while process.poll() is None:
                     check_running()
                     if any(p.poll() is not None for n, p, _ in processes if n != alias):
+                        phase = "service.run"
                         raise RuntimeError("A required service exited during the experiment")
                     time.sleep(.05)
                 report.update(status="application_completed" if process.returncode == 0 else "application_failed", application_exit_code=process.returncode)
@@ -541,17 +618,27 @@ def run(directory, output, timeout):
                         os.killpg(process.pid, signal.SIGKILL)
                     process.wait(5)
             report["cleanup"].append({"alias": alias, "exit_code": process.poll(), "forced": forced})
+            desc = bundle["components"][alias]["descriptor"]
+            if "cleanup_report" in desc:
+                row = next(r for r in report["processes"] if r["alias"] == alias)
+                report.setdefault("services_cleanup", {})[alias] = service_cleanup(desc,
+                    context_for(bundle, alias, dynamic), output, row)
         shutdown = output / "managed/shutdown.json"
         report["system_shutdown"] = read(shutdown) if shutdown.is_file() else None
-        report["cleanup_confirmed"] = bool(report["system_shutdown"] and report["system_shutdown"].get("handles_closed")
-            and report["system_shutdown"].get("active_leases") == 0 and all(not x["forced"] and x["exit_code"] is not None for x in report["cleanup"]))
+        not_started = (report["launches"][bundle["system"]]["state"] in {"not_attempted", "not_launched"}
+            and not any(row["alias"] == bundle["system"] for row in report["processes"])
+            and not (output / "managed").exists())
+        report["system_not_started"] = not_started
+        report["cleanup_confirmed"] = bool((not_started or report["system_shutdown"] and report["system_shutdown"].get("handles_closed")
+            and report["system_shutdown"].get("active_leases") == 0) and all(not x["forced"] and x["exit_code"] is not None for x in report["cleanup"])
+            and all(row["confirmed"] for row in report.get("services_cleanup", {}).values()))
         if not report["cleanup_confirmed"] and report["status"] == "application_completed":
             report["status"] = "cleanup_unconfirmed"
         for stream in streams:
             stream.close()
         for sig, callback in previous_signals.items():
             signal.signal(sig, callback)
-        write(output / "run.json", report)
+        record()
     return {"status": report["status"], "output": str(output), "cleanup_confirmed": report["cleanup_confirmed"],
         "model_inference": "not_asserted"}
 

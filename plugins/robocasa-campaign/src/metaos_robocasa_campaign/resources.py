@@ -50,7 +50,7 @@ def container_absent(row, *, image, docker_host):
     return False
 
 
-def observe(run, *, image, docker_host, bundle_fingerprint, known_resources=()):
+def observe(run, *, image, docker_host, bundle_fingerprint, known_resources=(), services=None, system_alias=None):
     run = Path(run)
     errors, resources, files, diagnostics = [], list(known_resources), {}, []
     stage = "cleanup.outer"
@@ -80,9 +80,46 @@ def observe(run, *, image, docker_host, bundle_fingerprint, known_resources=()):
             errors.append("supervisor_cleanup_unconfirmed")
         for row in outer.get("processes", []):
             owned(process(row.get("identity"), pid=row.get("pid")), row["alias"])
+        # Requirements come from the locked episode Bundle, not from a report
+        # that could simply omit a missing service marker.
+        for alias, relative in (services or {}).items():
+            stage = "cleanup.service"
+            rows = [row for row in outer.get("processes", []) if row.get("alias") == alias]
+            launch = outer.get("launches", {}).get(alias, {}).get("state")
+            if not rows and launch in {"not_attempted", "not_launched"}:
+                if (run / relative).exists():
+                    errors.append("unexpected_service_cleanup_evidence")
+                continue
+            marker = load(run / relative)
+            if (len(rows) != 1 or not isinstance(marker, dict) or marker.get("api") != "metaos.service-cleanup/v1"
+                    or marker.get("owner") != process(rows[0].get("identity"), pid=rows[0].get("pid"))
+                    or marker.get("cleanup_confirmed") is not True or marker.get("forced") is not False
+                    or not isinstance(marker.get("resources"), list)):
+                raise ResourceObservationError("service_cleanup_unconfirmed")
+            for child in marker["resources"]:
+                if (not isinstance(child, dict) or child.get("kind") != "process"
+                        or child.get("forced") is not False or child.get("stop_confirmed") is not True):
+                    raise ResourceObservationError("service_child_cleanup_unconfirmed")
+                if child.get("state") == "not_launched":
+                    if child.get("pid") is not None or child.get("identity") is not None:
+                        raise ResourceObservationError("service_child_identity_changed")
+                elif child.get("state") != "exited" or type(child.get("exit_code")) is not int:
+                    raise ResourceObservationError("service_child_cleanup_unconfirmed")
+                elif child.get("identity") is not None:
+                    child_identity = process(child["identity"])
+                    if child.get("pid") != child_identity["pid"]:
+                        raise ResourceObservationError("service_child_identity_changed")
+                    owned(child_identity, alias + ".child")
+                elif type(child.get("pid")) is not int or child["pid"] <= 0:
+                    raise ResourceObservationError("service_child_identity_changed")
+        not_started = (system_alias is not None and outer.get("system_not_started") is True
+            and outer.get("launches", {}).get(system_alias, {}).get("state") in {"not_attempted", "not_launched"}
+            and not any(row.get("alias") == system_alias for row in outer.get("processes", []))
+            and not (run / "managed").exists()
+            and not any(row["kind"] in {"command", "container"} or row.get("role") == "worker" for row in resources))
         stage = "cleanup.manager"
         shutdown = outer.get("system_shutdown")
-        if not shutdown or shutdown.get("handles_closed") is not True or shutdown.get("active_leases") != 0:
+        if not not_started and (not shutdown or shutdown.get("handles_closed") is not True or shutdown.get("active_leases") != 0):
             errors.append("manager_shutdown_unconfirmed")
         for row in (shutdown or {}).get("instances", []):
             stage = "cleanup.worker"
@@ -95,7 +132,7 @@ def observe(run, *, image, docker_host, bundle_fingerprint, known_resources=()):
                     or row.get("last_stop", {}).get("cleanup_confirmed") is not True):
                 errors.append("worker_shutdown_unconfirmed")
         # A complete manager shutdown is required even if an outer process died.
-        if not (shutdown or {}).get("instances"):
+        if not not_started and not (shutdown or {}).get("instances"):
             errors.append("missing_worker_shutdown_evidence")
         for path in sorted(run.glob("results/*/single-task/agent-process.json")):
             stage = "cleanup.agent"

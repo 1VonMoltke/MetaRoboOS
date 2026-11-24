@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=67", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "metaos-model-connection"
+version = "0.1.0"
+description = "Owned model API connection checks and bounded SSH transport recovery"
+requires-python = ">=3.10,<3.13"
+dependencies = ["metaos-runtime>=0.2,<0.3", "metaos-diagnostics==0.1.0"]
+
+[project.scripts]
+metaos-model-connection = "metaos_model_connection.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

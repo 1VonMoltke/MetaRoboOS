@@ -15,6 +15,8 @@ description: 在 MetaRoboOS 中新增或替换 OS 设备插件、Adapter 或 Har
 | 模型、角色、上下文、工具、结果或业务编排 | [Harness provider 指南](references/harness-provider.md) | Descriptor、factory/业务对象、entry point、HarnessSpec、端口/行为测试 |
 | 仅新增资产或启动已有服务/应用 | [组装运行 Skill](../metaos-harness-assembly/SKILL.md) | `resource.json` 与显式绑定；通常无需增加 Python provider |
 
+模型连通性及自有 SSH 转发已有独立 [连接 service](../../../docs/model-connection.md)，无需为此新增 DeviceAPI 或 Harness 内部模型接口。拥有子进程的 service 可声明 `cleanup_report`，须记录所属 service 身份、每代子进程退出和是否强制终止；报告缺失不能等同于资源释放。
+
 1. 写清职责、输入输出、依赖端口、配置、语义与资源所有权。复用现有契约时，检查调用方如何使用返回值，不只对照方法名。
 2. 在 `plugins/` 新建独立发行包，或按目标修改已有包。注册唯一 entry point，保持 ID 与 descriptor 一致；正常扩展无需修改 Registry 白名单。
 3. `describe/plan` 保持无设备、模型调用和进程启动；在运行阶段打开资源。部分打开失败的资源要在 provider 内自行清理，已成功返回的句柄由 Host/OS 逆序关闭。

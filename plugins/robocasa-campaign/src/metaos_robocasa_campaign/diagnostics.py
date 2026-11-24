@@ -58,6 +58,7 @@ def failure(attempt, fallback=None, result_path=None):
                 confined(member)
 
     paths = sorted({*root.glob("run/results/*/single-task/diagnostics.jsonl"),
+        *root.glob("run/connections/*/diagnostics.jsonl"),
         *root.glob("run/managed/instances/*/runtime/diagnostics.jsonl"),
         *root.glob("run/managed/instances/*/runtime/components/*/native-*/diagnostics.jsonl")})
     events = []
@@ -99,6 +100,15 @@ def failure(attempt, fallback=None, result_path=None):
         if (task.get("task_id") != attempt.task["task_id"] or task.get("seed") != attempt.task["seed"]
                 or task.get("native", {}).get("split") != attempt.task["split"]):
             raise ValueError("diagnostic_task_identity_changed")
+        if (fallback is not None and fallback.category == "agent" and execution
+                and execution[0]["stage"] == "model.connection"):
+            outer = root / "run/run.json"
+            launch = read(confined(outer)) if outer.is_file() else {}
+            if launch.get("execution_error", {}).get("stage") not in {"service.readiness", "service.run"}:
+                # A connection can fail later while an unrelated Agent error is
+                # being cleaned up. Retain it as evidence, not proof of cause.
+                execution.insert(0, error(details.get("stage", fallback.stage), native.get("code", fallback.code),
+                    exception=details.get("exception"), category=fallback.category, retryable=False))
         if not execution and fallback is not None:
             observe(error(details.get("stage", fallback.stage), native.get("code", fallback.code),
                 exception=details.get("exception"), category=fallback.category, retryable=fallback.retryable))
@@ -116,8 +126,11 @@ def failure(attempt, fallback=None, result_path=None):
     primary = execution[0] if execution else None
     # The executor decides retry eligibility, never a remote error payload.
     if primary is not None:
-        primary.update(category=fallback.category if fallback is not None else primary["category"],
-            retryable=fallback.retryable if fallback is not None else False)
+        # A dedicated terminal connection event is independent infrastructure
+        # evidence. Transient probe observations never enter this journal.
+        connection = primary["stage"] == "model.connection"
+        primary.update(category=primary["category"] if connection or fallback is None else fallback.category,
+            retryable=primary["retryable"] if connection else fallback.retryable if fallback is not None else False)
     report = {"api": "metaos.failure-audit/v1", **context, "first_error": primary,
         "execution_observations": execution, "cleanup_errors": cleanup, "sources": sources}
     path = snapshot(root / "audits", "error", report)

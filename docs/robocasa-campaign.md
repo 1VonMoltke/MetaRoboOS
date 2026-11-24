@@ -58,7 +58,7 @@ campaign-output/
 
 安装后的命令分别为 `metaos-robocasa-campaign`（构建辅助入口）和 `metaos-attempt-campaign`（通用 plan/build/verify/run）。`--count` 是 panel 前 N 条或 `all`；`--timeout` 默认 14400 秒，是 composer 的运行预算，原生内部时限仍受模板/原生协议约束。通用编排器另支持固定 seed 的随机选取，见 [attempt 契约](campaign-attempts.md)。
 
-prepare/build/verify 不启动 episode。运行前 preflight 核对模板字节、OS 生命周期接口、必需凭据和原生 Agent 配置指纹。模型连通性、磁盘准入及托管 SSH 隧道尚待 P1 模块接入；这里没有自动重启共享模型服务或重建外部隧道。
+prepare/build/verify 不启动 episode。运行前 preflight 核对模板字节、OS 生命周期接口、必需凭据和原生 Agent 配置指纹。模板可先用 [连接模块](model-connection.md) 的 `attach-robocasa` 派生：共享端点或自有 SSH 的 readiness 先于 OS 启动，声明必须匹配原生模型和端点，preflight 进一步核对解析后的 Agent 配置。未接入该模块的既有模板保持原行为。磁盘准入尚待实现；不会重启共享模型服务。
 
 preflight 失败保留结构化原因，不分配 attempt。新版本关联 run/revision/attempt 与 command/lease/container，并保留原生阶段错误；可用通用 CLI `diagnose --campaign "$ROBOCASA_OUTPUT" --output "$DIAGNOSTIC_JSON"` 在无活动锁时安全导出，见 [诊断契约](diagnostic-evidence.md)。新 OS/Harness 环境需包含 `metaos-diagnostics`；不改写历史安装环境或丢失的历史原因。
 
@@ -70,6 +70,8 @@ preflight 失败保留结构化原因，不分配 attempt。新版本关联 run/
 
 清理审计另查 composer/application/Agent/Worker 的完整 PID/start_ticks/boot_id、匹配 generation 的 Worker 关闭标记、Manager shutdown、租约归零、容器 ownership journal 及当前 Docker inspect。Docker 查询有界，错误或超时不算容器不存在；不会执行 `run/start/rm`。已不存在的资源不能追溯改写历史 `cleanup_unconfirmed`，强杀也不算确认清理。
 
+声明了 `cleanup_report` 的 service 由冻结 Bundle 决定审计集合，报告必须归属本次 service，所有 SSH 子进程必须已退出且未强杀。OS 启动前的连接失败仅在同步落盘的明确非启动记录、资源记录和工作区一致时免除 OS shutdown 要求；未知启动区间仍阻断。连接 service 的终止错误纳入首错审计，暂态探测不写执行失败，其他 Agent 错误保留原分类。
+
 启动前先持久化 spawning；Popen 后保存身份、回调 running 并让 launcher 继承 ledger 锁。未知启动区间只能观察，不能重放。没有调用 launcher 的准备阶段可保留无资源证明；清理未确认时阻止下一条。取消时先给 composer 完整清理预算，超出后保留 supervisor escalation 证据，不宣称成功。
 
 完整停止、评分与重试规则由通用编排器负责：仅已分类且确认清理的 infra 错误允许在冻结预算内重试；Agent/实现/审计错误不自动重试，也不重新挑选最佳分数。
@@ -78,4 +80,4 @@ preflight 失败保留结构化原因，不分配 attempt。新版本关联 run/
 
 本阶段验证包括已安装 wheel 的组件发现、业务图 plan/build/verify、RoboCasa 评分/清理及故障注入、真实 launcher 与事务编排器组合；另使用真实 RoboCasa 资源模板验证派生 Bundle、内容锁及缺少凭据时零 attempt 启动。历史同批 68 条原生产物只读审计全部通过，仍为 29 成功、39 任务失败，保留历史混合政策和清理限制。
 
-**本阶段没有新运行 GPU 仿真或远程模型测评。** CPU 原生产物 fixture 不代表真实 benchmark 成绩，历史审计也不是重新复现实验。验收索引见 [RoboCasa campaign 记录](../evidence/infra-robocasa-campaign-latest.json)。统一首错导出、模型连接、存储准入、完整政策冻结与诊断 CLI 仍按 [进度表](infra-improvement-progress.md) 推进。
+**本阶段没有新运行 GPU 仿真或远程模型测评。** CPU 原生产物 fixture 不代表真实 benchmark 成绩，历史审计也不是重新复现实验。验收索引见 [RoboCasa campaign 记录](../evidence/infra-robocasa-campaign-latest.json)；后续首错、连接和控制通信的独立验收见 [进度表](infra-improvement-progress.md)。存储准入、完整政策冻结与更广预检继续推进。
