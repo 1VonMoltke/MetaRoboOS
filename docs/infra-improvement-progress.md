@@ -90,4 +90,10 @@ RoboCasa 预检核对真实 OS 生命周期接口与原生配置、凭据存在�
 
 ## 剩余运行验收
 
+完成性逐项核对见 [审计说明](infra-completion-audit.md)。补充核对发现历史模板的原生 Harness 尚未包含后续诊断实现，已增加实际模块的协议/诊断/deadline 兼容检查，并在独立新原生环境安装当前 wheel；旧环境受跟踪文件未改。旧 Harness 被拒绝、新环境 native 阶段通过，14 组 244 项回归通过；详见 [兼容性索引](../evidence/infra-native-compat-latest.json)。
+
+新增 [索引离线审计工具](evidence-index-audit.md)，同时处理早期扁平 SHA256 和后续结构化索引。11 个原有索引中，10 个可解析哈希项通过；早期 attempt-ledger 的旧 wheel archive 尚未找到，现存同名文件与旧 pin 不同，作为历史缺口保留，不改旧哈希或冒充通过。当前发行包字节与后续 ledger 回归另行验证，不补造旧 archive。
+
 P0/P1/P2 的上述核心实现和 CPU/只读资源检查已提交分阶段证据；新事务化 RoboCasa executor 的真实 GPU episode 仍未通过验收，不能用历史产物或 CPU fixture 替代。需先明确解决 Docker 数据盘容量、选定可用 GPU，并提供模型连接条件，再以新环境/Bundle 执行一条端到端并核对评分、trace 和独立清理。当前不降低水位、不抢占其他 GPU 作业、不自动删除历史产物，也不把未执行项标为完成。
+
+最新就绪检查另确认：模型 SSH 连接成功，但远端 8000 拒绝 TCP 连接；共享隧道未改动。现有镜像约 44.35 GiB，其他盘在按全镜像估算后也不能保留 8 GiB 准入水位；GPU 有候选但未预留。原始只读结果与精确来源见 [就绪索引](../evidence/infra-acceptance-readiness-latest.json)。已请求提供可用 Docker 存储安排及恢复后的模型端点；整体目标保持未完成。

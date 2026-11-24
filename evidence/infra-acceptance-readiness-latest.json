@@ -1,0 +1,61 @@
+{
+  "created_at": "2026-11-24T12:54:01.840807+00:00",
+  "scope": "Completion audit and real GPU acceptance readiness",
+  "status": "core_verified_runtime_acceptance_pending",
+  "base_commit": "c4f39061ae2b0086ba09cf68a58987c955f69b5a",
+  "source_identity_authority": "exact pinned source file hashes, including current working-tree changes",
+  "installed_project_distributions": 12,
+  "product_distributions": 11,
+  "source_wheel_installed_equal": true,
+  "native_harness_source_installed_equal": true,
+  "phase_evidence_indexes_checked": 11,
+  "phase_evidence_indexes_fully_verified": 10,
+  "phase_evidence_hashes_valid": false,
+  "historical_evidence_gaps": [
+    {
+      "index": "/data3/xzx/MetaRoboOS/evidence/infra-attempt-ledger-latest.json",
+      "checks": [
+        {
+          "label": "wheel_sha256",
+          "path": "/data3/xzx/MetaRoboOS/work/infra-campaign-20261124/wheels/metaos_harness-0.1.0-py3-none-any.whl",
+          "expected_sha256": "18b26c70865eeb91b7a5d29453eba1dcf2664dd051a117402ff0e93d765161f5",
+          "actual_sha256": "d7e63ddf4e3125da610e4d61cad935f628f9eaee259b8ef80dc619d8add2f01e",
+          "status": "mismatch"
+        }
+      ]
+    }
+  ],
+  "gpu_episode_verified": false,
+  "new_native_compatibility_required": true,
+  "readiness": "not_ready",
+  "blockers": [
+    "docker_data_below_admission_watermark",
+    "remote_model_port_not_accepting_tcp",
+    "declared_model_credential_absent"
+  ],
+  "goal_complete": false,
+  "history_modified": false,
+  "current_gpu_candidates_are_not_reservations": true,
+  "artifacts": {
+    "summary": "/data2/xzx/MetaRoboOS/infra-acceptance-readiness-20261124/audit-summary.json",
+    "readiness": "/data2/xzx/MetaRoboOS/infra-acceptance-readiness-20261124/readiness.json",
+    "distributions": "/data2/xzx/MetaRoboOS/infra-acceptance-readiness-20261124/current-distributions.json",
+    "phase_audit": "/data2/xzx/MetaRoboOS/infra-acceptance-readiness-20261124/phase-evidence-audit.json",
+    "native_harness": "/data2/xzx/MetaRoboOS/infra-acceptance-readiness-20261124/native-harness-source-audit.json",
+    "evidence_audit_tool": "/data2/xzx/MetaRoboOS/infra-acceptance-readiness-20261124/audit-evidence-tool.py",
+    "evidence_audit_tests": "/data2/xzx/MetaRoboOS/infra-acceptance-readiness-20261124/evidence-audit-tests.log",
+    "readiness_collector": "/data2/xzx/MetaRoboOS/infra-acceptance-readiness-20261124/collect_readiness.py",
+    "audit_script": "/data2/xzx/MetaRoboOS/infra-acceptance-readiness-20261124/audit.py"
+  },
+  "sha256": {
+    "summary": "39351d017cdd9404e27f527e605583f5a3875df3cae60c4724dd48e0057a69b8",
+    "readiness": "f69f05dc51b32d9f0e4a2273e58cfc45aa8e80eb261eac4c2079f235817b1593",
+    "distributions": "6888f1ed9eed9672bcfb4e73713e9f0aea2730f98b497883218b46a67cd1dc95",
+    "phase_audit": "0b35a8075cb32abbdeb031f4a596328c08ed246fee043ff842b6e9d8748fdc41",
+    "native_harness": "f0f05e80f486baf61b3137a55f13534f38d62dd7276eab8257506c8a5e52261c",
+    "evidence_audit_tool": "ed2d5f6f67d021da046bc032a78358db69386098867d4116df6d1120bfb7784b",
+    "evidence_audit_tests": "7a111d522bc7f4cceebb02c75234a448f0460492b8441f511aa9ee5f2b65049e",
+    "readiness_collector": "ad79fae55f415e38bb7faa6c6bf8a6e06c61b2c8b20a4fd4d6aa50a367dfb2aa",
+    "audit_script": "921c93239d5b7e0a437e69bb0d4396b684057563d3315a3f1577248e383fb248"
+  }
+}

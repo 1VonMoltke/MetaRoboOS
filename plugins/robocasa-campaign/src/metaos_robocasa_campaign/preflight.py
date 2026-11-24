@@ -23,6 +23,8 @@ from .queries import Queries, QueryFailure
 
 
 DEFAULTS = {'query_timeout_s': 5., 'min_gpu_free_mib': 4096, 'nvidia_smi': '/usr/bin/nvidia-smi'}
+REQUIRED_HARNESS = {'protocol': 'robocasa-harness-vla-v1',
+    'diagnostics': 'metaos.error/v1', 'deadline': 'case_deadline_v1'}
 
 
 def _depends(bundle, owner, target):
@@ -92,11 +94,14 @@ def check_resources(executor, local, bundle, output):
             'metaos_runtime', 'manage', '--help'])
         require(all(v in raw for v in (b'--worker-cleanup-timeout', b'--native-cleanup-timeout')),
             'lifecycle_interface_missing')
+        compatibility = json.loads(query('native.harness', [app['paths']['python']['path'], '-I', '-B', '-c',
+            'import json,metaos_robocasa_harness as h;print(json.dumps(getattr(h,"HARNESS_COMPATIBILITY",{})))']))
+        require(compatibility == REQUIRED_HARNESS, 'native_harness_compatibility_missing')
         source = bundle['components'][executor.expected['context_alias']]['paths']['source']['path']
         loaded = validate_agent(json.loads(queries.run('native.policy', [app['paths']['python']['path'],
             '-I', '-B', '-c', IDENTIFY_AGENT, str(Path(source) / 'agent.json')], env, 120.)))
         require(loaded == executor.expected['experiment']['agent'], 'native_policy_mismatch')
-        return {'agent_policy_verified': True}
+        return {'agent_policy_verified': True, 'harness_compatibility_verified': True}
 
     def storage():
         require(bool(storages), 'storage_declaration_missing')

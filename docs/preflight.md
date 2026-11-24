@@ -27,6 +27,8 @@
 
 预检要求模板有 [存储 service](storage-admission.md) 和 [模型连接 service](model-connection.md)，且它们确实位于 OS 的依赖链。未接入的旧模板会报告 declaration/dependency missing，不能当作所有资源已检查。先从旧模板派生新 Bundle，再构建新的 campaign，不修改历史安装环境。
 
+native 阶段还要求实际原生 Harness 模块声明 `HARNESS_COMPATIBILITY`：`protocol=robocasa-harness-vla-v1`、`diagnostics=metaos.error/v1`、`deadline=case_deadline_v1`。只会加载 Agent 配置的旧 Harness 仍可能缺少首错与 deadline 集成，不能因此判为兼容；此时报告 `native_harness_compatibility_missing`。在独立新环境安装当前 Harness/runtime/contracts/diagnostics wheel，更新新模板的 application Python 后重建。包名/版本号相同不代表实现字节相同；兼容声明也不代替冻结包身份或真实 GPU 验收。
+
 自有 SSH 模式只核对本地 key 路径/权限和转发端口可用，不启动 SSH、不接管已有监听。报告将 `model.remote_readiness` 标为 deferred；实际 SSH 主机认证、远端 health/models 必须由运行期连接 service 在 OS 启动前完成。deferred 不等同于已连通。
 
 executor 配置的可选 `preflight` 对象支持 `query_timeout_s`（默认 5 秒，0.1–120）、`min_gpu_free_mib`（默认 4096，1–1048576）与 `nvidia_smi`（默认 `/usr/bin/nvidia-smi` 的绝对路径）。解析后的默认政策及可用 GPU 查询二进制哈希进入输入身份。修改这些设置需新 revision；GPU 余量门槛应依据实际模型需求设置，不能仅为绕过拒绝而降低。

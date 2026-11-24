@@ -40,6 +40,8 @@ campaign-output/
 
 `CAMPAIGN_PY` 是新建的轻量环境：安装当前 `metaos-harness`、`metaos-runtime` 和 `metaos-robocasa-campaign` wheel。它与模板引用的 OS、原生 Harness 解释器可以不同。先设置 `ROBOCASA_TEMPLATE`（模板目录）、`ROBOCASA_PANEL`（显式采样文件）和新的输出路径。
 
+原生 Harness 环境也需当前 `metaos-robocasa-harness` 的协议/诊断/deadline 兼容声明；预检会实际导入该模块核对，不能仅以 AgentConfig 能加载为依据。历史环境保留原样，另建新原生环境并安装当前 runtime/contracts/diagnostics/Harness wheel，再更新新 application 资源的 Python 路径。
+
 ```bash
 "$CAMPAIGN_PY" -I -B -m metaos_harness.cli components
 # 读取并校验原生 AgentConfig 的指纹，不创建 Agent、不联系模型或设备。

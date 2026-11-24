@@ -20,6 +20,7 @@ from metaos_harness.campaign_contracts import PreflightEvidence, PreflightFailur
 from metaos_harness.preflight import export_preflight
 from metaos_harness.diagnostics import export_campaign
 from metaos_robocasa_campaign.preflight import check_resources
+from metaos_robocasa_campaign.preflight import REQUIRED_HARNESS
 from metaos_robocasa_campaign.queries import Queries, QueryFailure
 from metaos_runtime.process import alive
 from test_transactional_campaign import Executor
@@ -231,6 +232,7 @@ class ResourceTests(unittest.TestCase):
             'storage': {'bindings': {}, 'paths': {'config': {'path': str(self.storage)}}, 'descriptor': {'provides': ['metaos.storage/v1']}},
             'model': {'bindings': {}, 'paths': {'config': {'path': str(self.connection)}}, 'descriptor': {'provides': ['metaos.model-connection/v1']}}}}
         self.agent = {'fixture': True}
+        self.compatibility = REQUIRED_HARNESS
         self.executor = SimpleNamespace(config={'preflight': {'nvidia_smi': str(self.gpu)}},
             expected={'device': {'image': 'sha256:' + 'a' * 64, 'gpu_device': 0, 'docker_host': 'unix:///fixture.sock'},
                 'context_alias': 'context', 'experiment': {'agent': self.agent}})
@@ -243,6 +245,7 @@ class ResourceTests(unittest.TestCase):
         output.mkdir()
         def run(queries, operation, *args, **kwargs):
             if operation == 'native.lifecycle':return b'--worker-cleanup-timeout --native-cleanup-timeout'
+            if operation == 'native.harness':return json.dumps(self.compatibility).encode()
             if operation == 'native.policy':return b'{}'
             return self.original(queries, operation, *args, **kwargs)
         with patch.dict(os.environ, {'OPENAI_API_KEY': self.token if credentials else ''}), \
@@ -265,6 +268,13 @@ class ResourceTests(unittest.TestCase):
         self.assertEqual(report['status'], 'preflight_failed')
         self.assertIn('gpu_observation', report)
         self.assertEqual(self.hits, [])
+
+    def test_old_native_harness_is_rejected_even_if_agent_configuration_loads(self):
+        self.compatibility = {}
+        report, _ = self.check()
+        native = next(r for r in report['checks'] if r['stage'] == 'preflight.native')
+        self.assertEqual(native['status'], 'failed')
+        self.assertEqual(native['error']['code'], 'native_harness_compatibility_missing')
 
     def test_gpu_memory_and_storage_watermarks_are_separate_failures(self):
         self.executor.config['preflight']['min_gpu_free_mib'] = 20000

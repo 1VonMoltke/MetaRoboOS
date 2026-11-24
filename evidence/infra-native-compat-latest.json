@@ -1,0 +1,39 @@
+{
+  "created_at": "2026-11-24T12:56:06.222047+00:00",
+  "status": "passed",
+  "scope": "Native Harness compatibility gate, isolated current native environment, legacy evidence auditing and final readiness",
+  "total_passed": 244,
+  "gpu_evaluation": false,
+  "artifacts": {
+    "summary": "/data2/xzx/MetaRoboOS/infra-native-compat-20261124/validation-summary.json",
+    "source_verification": "/data2/xzx/MetaRoboOS/infra-native-compat-20261124/source-verification.json",
+    "template_qualification": "/data2/xzx/MetaRoboOS/infra-native-compat-20261124/template-qualification.json",
+    "native_environment": "/data2/xzx/MetaRoboOS/infra-native-compat-20261124/native-environment.json",
+    "owned_processes": "/data2/xzx/MetaRoboOS/infra-native-compat-20261124/owned-processes.json",
+    "storage_scenarios": "/data2/xzx/MetaRoboOS/infra-native-compat-20261124/storage-scenarios.json",
+    "readiness_audit": "/data2/xzx/MetaRoboOS/infra-native-compat-20261124/readiness-index-snapshot.json",
+    "build_script": "/data2/xzx/MetaRoboOS/infra-native-compat-20261124/build.py",
+    "native_preparation_script": "/data2/xzx/MetaRoboOS/infra-native-compat-20261124/prepare_native.py",
+    "test_script": "/data2/xzx/MetaRoboOS/infra-native-compat-20261124/qualify.py",
+    "template_script": "/data2/xzx/MetaRoboOS/infra-native-compat-20261124/qualify_template.py",
+    "verification_script": "/data2/xzx/MetaRoboOS/infra-native-compat-20261124/verify.py",
+    "preflight_contract": "/data2/xzx/MetaRoboOS/infra-native-compat-20261124/preflight-contract.md",
+    "audit_contract": "/data2/xzx/MetaRoboOS/infra-native-compat-20261124/evidence-index-audit-contract.md"
+  },
+  "sha256": {
+    "summary": "05a874ec2e47f525bfa69b7e72d76833b8fb24709e793cf07f80bdbd4928ec4b",
+    "source_verification": "b8a49467ca24a7be8e88d499b0d11200e9bdad07a8c8cae9b2ecbb8cf970abc0",
+    "template_qualification": "11ee2bd275c1e5cbe0697b618f5e72172c3aaaf775d4e3a67edd95a5de616bbb",
+    "native_environment": "0aaf4feccdaf4024728ca6ea1db557a49cf79fa797264ee616ca06495976702a",
+    "owned_processes": "c38ed600ae7c77426a887dc1cf4a843c0d68dd3b5d07b9bb1ccfbe03a205fc29",
+    "storage_scenarios": "1654d033990426516df06e144fd2a2c7940ec4d2e75774b4bf67074ccb4b2f2e",
+    "readiness_audit": "891c8ab4f9b9472ce70818b75ed1d83a1ed0ef1c4872e02bc3acee2fbde83eb2",
+    "build_script": "b84da134f422379cdb8e34e4f176a2a5ae522c2c0e0870d9b5aea9a12a47b3e6",
+    "native_preparation_script": "6872fbd73edc6b07c3a08b229f65e85a0dd467fef6775fc9ef4c0acb540cea68",
+    "test_script": "cdf77cc5cefc281cefa2552e7266f80f629924cde5f70c3580a382eb6983f1d1",
+    "template_script": "b511e4a18fd4db74ca615c7e1aa391dca8b9d4925c78128e2123549306df17f4",
+    "verification_script": "0dfd3cf41388eb185aa01879713e89ff13e1cb4cbb3cda64ec80b8b82858798f",
+    "preflight_contract": "900249e8487c832e8255de660ff3bfb4d14441a65668efccc36f9c91bc8af6ef",
+    "audit_contract": "2033923dc2d971a06aad017dd685a64f7c58c7b029a08a33224f4fad3bfb68c6"
+  }
+}

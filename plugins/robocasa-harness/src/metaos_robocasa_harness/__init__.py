@@ -19,6 +19,10 @@ from roborsi.evaluation.media import CaseMediaChannel
 from roborsi.evaluation.messages import ArtifactInfo, NativeResult, StartResult, StepResult, Task
 
 
+HARNESS_COMPATIBILITY = {'protocol': 'robocasa-harness-vla-v1',
+    'diagnostics': 'metaos.error/v1', 'deadline': 'case_deadline_v1'}
+
+
 class GatewayAdapter:
     """CaseRunner-compatible adapter with no native write endpoint or mount."""
 

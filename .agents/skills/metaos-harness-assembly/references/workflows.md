@@ -107,6 +107,8 @@ prepare 读取现有感知模型与机器人 cache，不隐式下载；可以用
 
 事务化预检按 [检查工作流](../../../../docs/preflight.md) 执行：`preflight --bundle "$CAMPAIGN_BUNDLE" --output "$NEW_CHECK_OUTPUT"`，再用 `diagnose --preflight "$NEW_CHECK_OUTPUT" --output "$NEW_SAFE_JSON"` 安全导出。先核对原生配置、存储、镜像、GPU 和模型各阶段；RoboCasa 模板需有实际先于 OS 的存储/连接 service。自有 SSH 的远端 readiness 为 deferred，由运行时 service 完成。水位通过不预留 GPU/磁盘；预检清理未确认阻止该 campaign 继续，不放宽门槛或改旧报告。
 
+`native_harness_compatibility_missing` 表示实际原生 Harness 缺少所需协议/诊断/deadline 声明；AgentConfig 能加载并不证明新版 Harness 已安装。使用新原生环境和新 application Python 路径重建，不能升级历史环境或只改版本字符串。审计验收索引时用 [离线工具](../../../../docs/evidence-index-audit.md)，同时检查早期扁平哈希；旧 wheel 缺失或不匹配须单独保留限制。
+
 按 [存储工作流](../../../../docs/storage-admission.md) 用 `metaos_storage attach` 派生新 Bundle，使守卫成为所有 service/system/application 的依赖。配置 Docker daemon 与 OS 一致；探测目录须与 DockerRootDir 同文件系统，不能拿输出盘代替。validate/resource/attach 离线，probe 会创建并移除唯一 4 KiB 文件。容量/inode、慢 I/O 和产物限额分别看 run/storage 的 sample/decision/first_error；强杀或未知探测进程不算确认清理。composer 的辅助日志有默认 8 MiB 上限，核对 run.json.logs 的丢失状态；不靠截断 trace/评分恢复。结束后的 archive 只读复制到新外部路径，不自动释放源盘，也不代替安全诊断导出。
 
 模型连接可用独立安装的 `metaos_model_connection`：`validate/resource/attach-robocasa` 离线，`probe` 只检查鉴权 health/models。按 [连接工作流](../../../../docs/model-connection.md) 从原模板派生新 Bundle，不修改旧资源/环境；原生模型、端点和 credential 变量须匹配。system 外层绑定 `metaos.model-connection/v1` 后连接先于 OS 启动。只恢复本次拥有的 SSH，不接管共享端点，不重发推理或设备动作。核对 run/connections 的终止和 cleanup 报告；强杀、缺报告或未知启动区间仍阻断。
