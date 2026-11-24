@@ -36,6 +36,8 @@ class ExecutionError:
     category: str = "infrastructure"
     retryable: bool = False
     exception: str | None = None
+    diagnostic: dict | None = None
+    evidence_path: Path | None = None
 
 
 @dataclass(frozen=True)

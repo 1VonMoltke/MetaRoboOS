@@ -101,7 +101,7 @@ python3.11 -I -B scripts/bootstrap_p1p2.py --output work/managed-example
 
 两条 LIBERO 链路分别维护。原 RoboRSI 技能使用 8 维 `JOINT_POSITION`，另一条设备链路使用 7 维 `OSC_POSE`，应选择对应设备与资产。真实仿真还需准备相应的 GPU、原生环境或容器、模型服务与任务资产，具体要求见接入指南。
 
-LIBERO 已有真实模型闭环、原生判分和媒体核验记录。RoboCasa 提供接入与构建验证，真实任务测评仍待完成。历史验证索引保存在 [evidence/](evidence/)，不以单次实验成绩代表基准性能。
+LIBERO 已有真实模型闭环、原生判分和媒体核验记录。RoboCasa 已完成历史 68 条有效评分核验；新增事务化 campaign 入口已做 CPU 与历史产物验证，尚未通过该新入口跑 GPU episode。历史验证索引保存在 [evidence/](evidence/)，这些记录不代表已经证明与原仓库性能持平。
 
 ### 组合 RoboRSI Harness
 
@@ -182,6 +182,8 @@ work/              本机生成的环境、Bundle 与实验结果（Git 忽略�
 | LIBERO 批量测评 | [campaign](docs/roborsi-campaign.md) |
 | SenseNova-RoboRSI 模型接入 | [API 实验](docs/libero-api-experiment.md) |
 | RoboCasa 接入 | [RoboCasa365 Target50](docs/robocasa-integration.md) |
+| 事务化批量运行 | [campaign/attempt](docs/campaign-attempts.md) · [RoboCasa executor](docs/robocasa-campaign.md) |
+| 故障诊断与改进 | [首错与安全导出](docs/diagnostic-evidence.md) · [基础设施改进进度](docs/infra-improvement-progress.md) |
 | 长期架构设计 | [MetaOS](MetaOS.md) · [Harness 设计](docs/harness-architecture.md) |
 
 接入指南包含特定机器上的历史示例；使用时请替换环境、资产和服务路径。设计文档中的提案以实际 CLI 与源码实现为准。

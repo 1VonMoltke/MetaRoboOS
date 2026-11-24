@@ -56,6 +56,15 @@ def absolute(value, root):
 
 def environment(names=()):
     env = {key: os.environ[key] for key in BASE_ENV if key in os.environ}
+    # Only these non-secret campaign IDs cross the scrubbed process boundary.
+    raw_context = os.environ.get("METAOS_DIAGNOSTIC_CONTEXT", "")
+    if raw_context:
+        context = json.loads(raw_context) if len(raw_context) <= 8192 else None
+        keys = {"run_id", "revision", "attempt_id", "case_id"}
+        if (not isinstance(context, dict) or set(context) != keys or any(not isinstance(v, str)
+                or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}", v) for v in context.values())):
+            raise ValueError("Invalid campaign diagnostic context")
+        env["METAOS_DIAGNOSTIC_CONTEXT"] = json.dumps(context, sort_keys=True)
     for key in names:
         if key not in os.environ:
             raise ValueError("Required environment variable is absent: " + key)
@@ -416,6 +425,7 @@ def run(directory, output, timeout):
     end = time.monotonic() + timeout
     cancelled = threading.Event()
     previous_signals = {}
+    phase = "composition.start"
     if threading.current_thread() is threading.main_thread():
         for sig in (signal.SIGTERM, signal.SIGINT):
             previous_signals[sig] = signal.signal(sig, lambda *_: cancelled.set())
@@ -453,6 +463,7 @@ def run(directory, output, timeout):
             kind = desc["kind"]
             if kind == "asset":
                 continue
+            phase = kind + ".prepare"
             env = environment(desc.get("env", []))
             if kind == "system":
                 paths = {key: item["path"] for key, item in node["paths"].items()}
@@ -472,6 +483,7 @@ def run(directory, output, timeout):
                 command += ["--worker-cleanup-timeout", str(desc.get("worker_cleanup_timeout_s", 90.)),
                     "--native-cleanup-timeout", str(desc.get("native_cleanup_timeout_s", 90.))]
                 process = start(alias, command, env)
+                phase = "system.readiness"
                 wait_ready(process, lambda: ready.is_file(), startup_budget)
                 if read(output / "managed/instances/main/system.lock.json") != bundle["system_plan"]["lock"]:
                     raise RuntimeError("Started OS lock differs from the built composition")
@@ -483,6 +495,7 @@ def run(directory, output, timeout):
                 context = context_for(bundle, alias, dynamic)
                 dynamic[alias + ".endpoint"] = render(desc["endpoint"], context)
                 process = start(alias, argv(desc["command"], context_for(bundle, alias, dynamic)), env)
+                phase = "service.readiness"
                 url = render(desc["health_url"], context_for(bundle, alias, dynamic))
                 def healthy():
                     with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(url, timeout=1.) as response:
@@ -490,6 +503,7 @@ def run(directory, output, timeout):
                 wait_ready(process, healthy, float(desc.get("startup_timeout_s", 300.)))
             else:
                 process = start(alias, argv(desc["command"], context_for(bundle, alias, dynamic)), env)
+                phase = "application.run"
                 report["status"] = "running"
                 write(output / "run.json", report)
                 while process.poll() is None:
@@ -499,9 +513,14 @@ def run(directory, output, timeout):
                     time.sleep(.05)
                 report.update(status="application_completed" if process.returncode == 0 else "application_failed", application_exit_code=process.returncode)
     except KeyboardInterrupt:
-        report.update(status="cancelled", error="Interrupted")
+        report.update(status="cancelled", error="Interrupted", execution_error={"api": "metaos.error/v1",
+            "stage": phase, "code": "interrupted", "exception": "KeyboardInterrupt", "category": "cancelled",
+            "retryable": False, "correlation": json.loads(environment().get("METAOS_DIAGNOSTIC_CONTEXT", "{}"))})
     except Exception as exc:
-        report.update(status="infrastructure_error", error_type=type(exc).__name__, error=str(exc))
+        report.update(status="infrastructure_error", error_type=type(exc).__name__, error=str(exc),
+            execution_error={"api": "metaos.error/v1", "stage": phase, "code": "composition_failed",
+                "exception": type(exc).__name__, "category": "infrastructure", "retryable": False,
+                "correlation": json.loads(environment().get("METAOS_DIAGNOSTIC_CONTEXT", "{}"))})
     finally:
         for alias, process, identity in reversed(processes):
             forced = False

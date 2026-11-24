@@ -1,5 +1,7 @@
 # Harness provider：业务组件
 
+事务化 executor 返回 `ExecutionError` 时可附 `diagnostic`、自有 attempt 内的 `evidence_path`；分类、exception 和 run/attempt 关联必须一致，首错与 cleanup_errors 分开。公共投影来自无 SDK 依赖的 `metaos-diagnostics`；不要放异常正文/模型请求/凭据。见 [诊断契约](../../../../docs/diagnostic-evidence.md)。
+
 ## 接口与约束
 
 依据 [graph.py](../../../../packages/metaos-harness/src/metaos_harness/graph.py) 和 [现有 providers](../../../../plugins/roborsi-components/src/metaos_roborsi/providers.py)：

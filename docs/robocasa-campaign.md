@@ -28,6 +28,7 @@ campaign-output/
     run/                        # composer、Manager/Worker、原生结果和媒体
     audits/score-<sha256>.json   # 原生评分及文件哈希索引
     audits/cleanup-<sha256>.json # 独立资源清理快照
+    audits/error-<sha256>.json   # 首错、清理子错与诊断源哈希
 ```
 
 不为每个任务复制整棵源资产；只替换 context 的任务文件引用。派生时重新构建并核对其他输入及 OS plan 与模板一致，禁止改写旧模板或原生环境。改变模型、ICL、镜像、解释器或预算时，应创建新模板和 campaign Bundle；旧 campaign 不接受身份漂移后的 `--resume`。
@@ -58,6 +59,8 @@ campaign-output/
 安装后的命令分别为 `metaos-robocasa-campaign`（构建辅助入口）和 `metaos-attempt-campaign`（通用 plan/build/verify/run）。`--count` 是 panel 前 N 条或 `all`；`--timeout` 默认 14400 秒，是 composer 的运行预算，原生内部时限仍受模板/原生协议约束。通用编排器另支持固定 seed 的随机选取，见 [attempt 契约](campaign-attempts.md)。
 
 prepare/build/verify 不启动 episode。运行前 preflight 核对模板字节、OS 生命周期接口、必需凭据和原生 Agent 配置指纹。模型连通性、磁盘准入及托管 SSH 隧道尚待 P1 模块接入；这里没有自动重启共享模型服务或重建外部隧道。
+
+preflight 失败保留结构化原因，不分配 attempt。新版本关联 run/revision/attempt 与 command/lease/container，并保留原生阶段错误；可用通用 CLI `diagnose --campaign "$ROBOCASA_OUTPUT" --output "$DIAGNOSTIC_JSON"` 在无活动锁时安全导出，见 [诊断契约](diagnostic-evidence.md)。新 OS/Harness 环境需包含 `metaos-diagnostics`；不改写历史安装环境或丢失的历史原因。
 
 ## 评分、清理与恢复
 

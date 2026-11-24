@@ -58,6 +58,8 @@ DeviceAPI -> 原生仿真、技能执行进程 -> 原生评分与媒体
 
 ## 按问题继续阅读
 
+- 首错/资源关联：[公共诊断包](../../../../packages/metaos-diagnostics/src/metaos_diagnostics/__init__.py)、[诊断契约与离线导出](../../../../docs/diagnostic-evidence.md)。OS 与 Harness 均依赖该无第三方依赖包，仍保持 SDK/原生模型隔离。
+
 - 设备接入：[Mock + Monitor](../../../../plugins/mock-arm/src/metaos_mock_arm/__init__.py)、[SystemSpec 示例](../../../../configs/p0-monitor.yaml)。
 - 业务契约：[Graph/Host 测试](../../../../tests/test_harness_graph.py)、[角色与模型实现](../../../../plugins/roborsi-components/src/metaos_roborsi/components.py)。
 - LIBERO 细粒度组合：[默认图](../../../../configs/roborsi-libero.harness.yaml)、[prepare 脚本](../../../../scripts/prepare_roborsi.py)。

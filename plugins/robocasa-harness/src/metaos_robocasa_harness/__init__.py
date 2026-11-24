@@ -13,6 +13,7 @@ from urllib.error import URLError
 from pathlib import Path
 
 from metaos_contracts import SystemError
+from metaos_diagnostics import append_error, from_exception, project_error, scope
 from metaos_runtime.client import Client, LeaseKeeper, OutcomeUnknown
 from roborsi.evaluation.media import CaseMediaChannel
 from roborsi.evaluation.messages import ArtifactInfo, NativeResult, StartResult, StepResult, Task
@@ -43,6 +44,24 @@ class GatewayAdapter:
                 stream.write(json.dumps({"event": event, "time_ns": time.time_ns(), "episode_id": self.episode_id, **details}) + "\n")
 
     def _execute(self, capability, arguments, timeout_s):
+        with scope(resource_id=self.resource, episode_id=self.episode_id):
+            try:
+                return self._execute_command(capability, arguments, timeout_s)
+            except Exception as exc:
+                self._diagnostic(exc, "adapter.execute", cleanup=capability == "simulation.cancel_episode/v1")
+                raise
+
+    def _diagnostic(self, exc, stage, *, cleanup=False):
+        if self.evidence:
+            diagnostic = from_exception(exc, stage=stage, context={"resource_id": self.resource,
+                "episode_id": self.episode_id, "command_id": self.command_ids[-1] if self.command_ids else None})
+            try:
+                self.evidence.parent.mkdir(parents=True, exist_ok=True)
+                append_error(self.evidence.parent / "diagnostics.jsonl", diagnostic, cleanup=cleanup)
+            except OSError:
+                pass
+
+    def _execute_command(self, capability, arguments, timeout_s):
         if self.keeper is None:
             raise ValueError("Harness has no active control lease")
         capabilities = next(x for x in self.client.resources() if x["resource_id"] == self.resource)["capabilities"]
@@ -75,14 +94,29 @@ class GatewayAdapter:
                 if time.monotonic() >= deadline:
                     raise
                 time.sleep(min(.25, max(0., deadline-time.monotonic())))
-        self._event("command_result", command_id=request["command_id"], status=result["status"], reason=result.get("reason"))
+        detail = result.get("result", {})
+        errors = {key: project_error(detail[key]) for key in ("execution_error", "stop_error") if isinstance(detail.get(key), dict)}
+        self._event("command_result", command_id=request["command_id"], status=result["status"], reason=result.get("reason"),
+            errors=errors, correlation={k: request[k] for k in ("resource_id", "lease_id", "control_epoch", "command_id")})
         if result["status"] != "succeeded":
-            raise SystemError("native_execution_failed", "Gateway command did not succeed: " + result["status"], 503)
+            diagnostic = errors.get("execution_error") or from_exception(
+                SystemError(result.get("reason") or "native_execution_failed", "Command failed", 503),
+                stage="gateway.command", context={k: request[k] for k in ("resource_id", "lease_id", "control_epoch", "command_id")})
+            raise SystemError("native_execution_failed", "Gateway command did not succeed: " + result["status"], 503,
+                diagnostic=diagnostic)
         data = result["result"]["state"]["data"]
         self.ended = data["ended"]
         return data["last_reply"]["payload"]
 
     def start(self, task, episode_id, *, timeout_s):
+        with scope(resource_id=self.resource, episode_id=episode_id):
+            try:
+                return self._start(task, episode_id, timeout_s=timeout_s)
+            except Exception as exc:
+                self._diagnostic(exc, "adapter.start")
+                raise
+
+    def _start(self, task, episode_id, *, timeout_s):
         if self.keeper is not None or self.episode_id is not None or task not in self.tasks():
             raise ValueError("Harness requires an unused adapter and an unchanged native task")
         keeper = LeaseKeeper(self.client, self.resource, self.lease_ttl_s)
@@ -157,6 +191,14 @@ class GatewayAdapter:
         return tuple(ArtifactInfo.from_dict(row) for row in self.downloads.values())
 
     def close(self):
+        with scope(resource_id=self.resource, episode_id=self.episode_id):
+            try:
+                return self._close()
+            except Exception as exc:
+                self._diagnostic(exc, "adapter.close", cleanup=True)
+                raise
+
+    def _close(self):
         if self.keeper is None:
             return
         try:
@@ -241,6 +283,9 @@ def main(argv=None):
                 session.client, adapter, timeout_s=args.operation_timeout, preclaimed=True, media_channel=channel,
                 deadline=deadline)
     except Exception as exc:
+        append_error(directory / "diagnostics.jsonl", from_exception(exc,
+            stage="agent.run" if runner_started else "agent.start",
+            context={"episode_id": args.episode_id, "resource_id": args.resource}))
         if runner_started:
             raise
         failure = ServiceError(code="infrastructure_error", message="Original Agent service failed to start",

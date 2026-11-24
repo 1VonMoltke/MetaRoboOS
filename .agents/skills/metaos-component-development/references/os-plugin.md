@@ -1,5 +1,7 @@
 # OS 插件：设备与显式 Adapter
 
+错误采用公共 `metaos-diagnostics` 和 `SystemError(..., diagnostic=...)`，保留阶段、原生 code/type/operation 及资源身份；异步线程复制 contextvars，首错与清理子错分别保存，不写异常正文/请求/凭据。新环境需安装该包；OS 内容锁覆盖其字节。见 [诊断证据](../../../../docs/diagnostic-evidence.md)。
+
 ## 真实接口
 
 源码依据：[Mock/Monitor provider](../../../../plugins/mock-arm/src/metaos_mock_arm/__init__.py)、[单位转换 Adapter](../../../../plugins/joint-degrees/src/metaos_joint_degrees/__init__.py)、[OS 组装器](../../../../packages/metaos-runtime/src/metaos_runtime/composition.py)。

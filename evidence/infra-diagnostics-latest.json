@@ -1,0 +1,29 @@
+{
+  "created_at": "2026-11-24T09:58:05.358028+00:00",
+  "status": "passed",
+  "scope": "P0-3 structured first-error/resource evidence, RoboCasa recovery and offline safe export; CPU/process/Docker only",
+  "total_passed": 263,
+  "gpu_evaluation": false,
+  "artifacts": {
+    "summary": "/data2/xzx/MetaRoboOS/infra-diagnostics-20261124/validation-summary.json",
+    "source_verification": "/data2/xzx/MetaRoboOS/infra-diagnostics-20261124/source-verification.json",
+    "cpu_audit": "/data2/xzx/MetaRoboOS/infra-diagnostics-20261124/cpu-audit.json",
+    "safe_export": "/data2/xzx/MetaRoboOS/infra-diagnostics-20261124/cpu-safe-export.json",
+    "cpu_qualification_script": "/data2/xzx/MetaRoboOS/infra-diagnostics-20261124/qualify_cpu.py",
+    "test_script": "/data2/xzx/MetaRoboOS/infra-diagnostics-20261124/run_qualification.py",
+    "verification_script": "/data2/xzx/MetaRoboOS/infra-diagnostics-20261124/verify_release.py",
+    "contract": "/data2/xzx/MetaRoboOS/infra-diagnostics-20261124/diagnostic-evidence-contract.md",
+    "development_enospc_log": "/data2/xzx/MetaRoboOS/infra-diagnostics-20261124/p1p2-enospc.log"
+  },
+  "sha256": {
+    "summary": "5a5954d372c7fc9d6d6657988502156fb63ad8cf17044051badfe45ebfb7ecd8",
+    "source_verification": "43d30ff1bbb031e2c1747bd88ea97053d775ef6337c991229b8c23d2e3eb3d99",
+    "cpu_audit": "4f4480eb7d3232c66cd36924af42750799e55d5eb73fc678abad69ad74003fba",
+    "safe_export": "a48e0927e56785767fa867f61596a9d0ae31652c1218f3e4663e05d1e6a99abd",
+    "cpu_qualification_script": "57c6296799c8ebce93fadf916243436f7e38b643dd1bce9e988c5a77fba6f969",
+    "test_script": "dced5b82a4c69f3446f44b8ed4c8ece6f3b0d4c643d8020390e7ce45b7a45201",
+    "verification_script": "f80a9a706a2c204e09e4a66e7f4e8e9f911ce73f9efbb183776b20df768c3506",
+    "contract": "9606deedf9bd03e5f3d24f0d88d8856eda57aff191c1ad8fe7ae44f2e696d893",
+    "development_enospc_log": "7b509c8145ece2c7cc02890b42d0e55a98fe66d93b1678ac6cccd4d49ebeb6cb"
+  }
+}

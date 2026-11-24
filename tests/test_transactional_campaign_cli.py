@@ -17,7 +17,9 @@ ROOT = Path(__file__).absolute().parents[1]
                      "Install the noneditable tests/fixtures/campaign-executor wheel")
 class CampaignCLITests(unittest.TestCase):
     def setUp(self):
-        temporary = tempfile.TemporaryDirectory(prefix="campaign-cli-", dir=ROOT / "work")
+        test_root = Path(os.environ.get("METAOS_TEST_ROOT", ROOT / "work"))
+        test_root.mkdir(parents=True, exist_ok=True)
+        temporary = tempfile.TemporaryDirectory(prefix="campaign-cli-", dir=test_root)
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         self.spec = self.root / "campaign.json"

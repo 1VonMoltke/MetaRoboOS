@@ -7,6 +7,7 @@ from typing import Any, Literal, Protocol, runtime_checkable
 from jsonschema import Draft202012Validator
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from roborsi.contracts import Capability, ComponentSpec
+from metaos_diagnostics import project_error
 
 API_VERSION = "metaos.system/v1"
 RESOURCE = r"^[a-z][a-z0-9_-]*(?:/[a-z][a-z0-9_-]*)+$"
@@ -15,12 +16,16 @@ CAPABILITY = r"^[a-z][a-z0-9_.-]*/v[1-9][0-9]*$"
 
 
 class SystemError(RuntimeError):
-    def __init__(self, code: str, message: str, status: int = 409):
+    def __init__(self, code: str, message: str, status: int = 409, *, diagnostic=None):
         super().__init__(message)
         self.code, self.status = code, status
+        self.diagnostic = project_error(diagnostic) if diagnostic is not None else None
 
     def as_dict(self):
-        return {"code": self.code, "message": str(self)}
+        result = {"code": self.code, "message": str(self)}
+        if self.diagnostic is not None:
+            result["diagnostic"] = self.diagnostic
+        return result
 
 
 class Contract(BaseModel):

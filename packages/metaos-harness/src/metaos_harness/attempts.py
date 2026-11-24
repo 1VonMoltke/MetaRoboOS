@@ -14,6 +14,7 @@ import sqlite3
 import tempfile
 import time
 import uuid
+from metaos_diagnostics import error as diagnostic_error, project_error
 
 from .graph import canonical, digest
 
@@ -91,6 +92,7 @@ class AttemptLedger:
                     raise ValueError("Campaign cases changed")
                 self.verify_events()
                 self.verify_evidence()
+                self.preflight_errors()
                 descriptor = json.loads((self.root / "campaign.json").read_text())
                 if descriptor != self.descriptor():
                     raise ValueError("Campaign descriptor differs from the transaction database")
@@ -209,6 +211,14 @@ class AttemptLedger:
                 path = self._score_path(attempt, evidence["path"])
                 if hashlib.sha256(path.read_bytes()).hexdigest() != evidence["sha256"]:
                     raise ValueError("Cleanup evidence changed")
+        # Include later observations whose error did not replace the first cause.
+        for row in self.db.execute("SELECT attempt_id,record FROM events"):
+            event = json.loads(row["record"])
+            evidence = event.get("error", {}).get("evidence")
+            if evidence is not None:
+                path = self._score_path(self.get(row["attempt_id"]), evidence["path"])
+                if hashlib.sha256(path.read_bytes()).hexdigest() != evidence["sha256"]:
+                    raise ValueError("Error evidence changed")
 
     def cases(self):
         return [{"case_id": r["id"], "position": r["position"], "task": json.loads(r["task"])}
@@ -312,7 +322,7 @@ class AttemptLedger:
         return self.get(attempt_id)
 
     def record_error(self, attempt_id, *, stage, code, exception=None, cleanup=False,
-                     category="infrastructure", retryable=False):
+                     category="infrastructure", retryable=False, diagnostic=None, evidence_path=None):
         # Raw exception messages/tracebacks may contain credentials. Adapters
         # keep those in their own protected diagnostics; the ledger stores codes.
         identifiers = {"stage": stage, "code": code, "exception": exception}
@@ -324,6 +334,24 @@ class AttemptLedger:
         if retryable and (category != "infrastructure" or cleanup):
             raise ValueError("Only classified execution infrastructure failures may be retried")
         error = {**identifiers, "category": category, "retryable": retryable}
+        row = self.get(attempt_id)
+        context = {"run_id": self.run_id, "revision": self.revision, "attempt_id": attempt_id, "case_id": row["case_id"]}
+        if diagnostic is not None:
+            projected = project_error(diagnostic)
+            if any(k in projected["correlation"] and projected["correlation"][k] != v for k, v in context.items()):
+                raise ValueError("Error belongs to another campaign or attempt")
+            if any(projected[k] != error[k] for k in ("stage", "code", "category", "retryable")):
+                raise ValueError("Error classification differs from its diagnostic")
+            if projected.get("exception") != exception:
+                raise ValueError("Error exception differs from its diagnostic")
+            projected["correlation"].update(context)
+        else:
+            projected = diagnostic_error(stage, code, exception=exception, category=category,
+                retryable=retryable, context=context)
+        error["diagnostic"] = projected
+        if evidence_path is not None:
+            path = self._score_path(row, evidence_path)
+            error["evidence"] = {"path": str(path.relative_to(self.root)), "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
         with self.transaction():
             row = self.get(attempt_id)
             if row["phase"] == "finished":
@@ -335,6 +363,33 @@ class AttemptLedger:
                 self.db.execute("UPDATE attempts SET first_error=? WHERE id=?", (canonical(error), attempt_id))
             self._event(attempt_id, "cleanup_error" if cleanup else "execution_error", error=error)
         return self.get(attempt_id)
+
+    def record_preflight_error(self, diagnostic):
+        value = project_error(diagnostic)
+        value["correlation"].update(run_id=self.run_id, revision=self.revision)
+        with self.transaction():
+            previous = self._preflight_records()
+            record = {"sequence": len(previous), "previous": previous[-1]["sha256"] if previous else None,
+                "time_ns": time.time_ns(), "error": value}
+            record["sha256"] = digest(record)
+            self.db.execute("INSERT INTO metadata VALUES (?,?)",
+                ("preflight_error:" + str(len(previous)), canonical(record)))
+
+    def _preflight_records(self):
+        records = [json.loads(row[0]) for row in self.db.execute(
+            "SELECT value FROM metadata WHERE key LIKE 'preflight_error:%' ORDER BY rowid")]
+        previous = None
+        for sequence, record in enumerate(records):
+            if (record["sequence"] != sequence or record["previous"] != previous
+                    or digest({k: v for k, v in record.items() if k != "sha256"}) != record["sha256"]
+                    or record["error"]["correlation"].get("run_id") != self.run_id
+                    or record["error"]["correlation"].get("revision") != self.revision):
+                raise ValueError("Preflight error history is inconsistent")
+            previous = record["sha256"]
+        return records
+
+    def preflight_errors(self):
+        return [record["error"] for record in self._preflight_records()]
 
     def record_cleanup(self, attempt_id, *, confirmed, evidence_path=None):
         if type(confirmed) is not bool:
@@ -367,7 +422,8 @@ class AttemptLedger:
             "task_failure": sum(not a["score"]["success"] for a in scores),
             "unscored_attempts": sum(a["score"] is None for a in attempts),
             "cleanup_unconfirmed": [a["id"] for a in attempts if a["cleanup"] != "confirmed"],
-            "unfinished": [a["id"] for a in unresolved], "attempts": attempts}
+            "unfinished": [a["id"] for a in unresolved], "attempts": attempts,
+            "preflight_errors": self.preflight_errors()}
         if status is not None:
             report["status"] = status
         _atomic(self.root / "summary.json", report)

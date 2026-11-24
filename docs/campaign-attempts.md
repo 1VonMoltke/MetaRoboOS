@@ -20,7 +20,7 @@ planned/waiting/starting/running 发生错误时也可进入 cleanup_pending。f
 
 - `record_score` 保存 success 布尔值、原生证据相对位置与 SHA256。证据必须位于该 attempt 的目录，禁止借用其他任务的分数。一旦接受评分就不能改写，也不能再为该任务分配重试来挑选最好结果。
 - `record_cleanup` 单独保存清理状态；确认成功需要保留证据文件及哈希。已有分数但清理失败时分数仍保留，attempt 停在 cleanup_pending，下一条不得启动。
-- `record_error` 分开保存首次执行错误和清理错误；只接受结构化 stage/code/exception 标识，不接收原始异常字符串。
+- `record_error` 分开保存首次执行错误和清理错误；接受结构化 stage/code/exception、可选 diagnostic 与自有 evidence_path，不接收原始异常字符串。分类/关联身份必须一致，恢复时验证所有错误事件的证据哈希。见 [诊断契约](diagnostic-evidence.md)。
 - 执行错误另记 `category` 和 `retryable`。只有明确分类为 infrastructure 且 `retryable=True` 的执行错误可自动重试；agent/implementation/verification/cancelled 和清理错误不参与自动重试。已有旧记录缺少重试资格时默认不重试。
 - `record_resources` 累积进程、容器、lease、command 身份，拒绝凭据和任意附加字段。记录身份不代表获得权限；ledger 不执行资源清理或动作重放。
 
@@ -50,7 +50,7 @@ ledger 独占文件锁贯穿调度生命周期；executor 应通过 `pass_fds=(l
 
 - `ScoreEvidence(success, path)`：已核验的原生评分；校验 task/seed、原始分数、trace、媒体及 benchmark 规则是 executor 的责任。
 - `CleanupEvidence(confirmed, path)`：独立清理证明。**证据需是保留不变的快照**，不要引用后续仍会写入的活动日志。评分与清理证据必须在自己的 attempt 目录内。
-- `ExecutionError(stage, code, category="infrastructure", retryable=False, exception=None)`：首个执行错误与明确重试资格；`cleanup_errors` 独立记录后续清理错误。
+- `ExecutionError(stage, code, category="infrastructure", retryable=False, exception=None, diagnostic=None, evidence_path=None)`：首错和重试资格；`cleanup_errors` 独立记录清理子错。diagnostic 遵守 `metaos.error/v1`，证据须为自有 attempt 中的保留快照。
 - `resources`：完整且已核对归属的进程、容器、lease、command 身份；不代表可以续用过期权限。
 
 编排器先提交 starting，再调用 execute。`started` 在返回 executor 前将资源身份和 running 状态落盘。两者之间崩溃仍保留 starting，必须对账，不能当作从未执行。只有 planned/waiting 能按原 attempt 身份继续首次启动。已启动的未完成 attempt 全部先 reconcile；对账异常保持未确认，不执行下一条。
@@ -79,6 +79,8 @@ ledger 独占文件锁贯穿调度生命周期；executor 应通过 `pass_fds=(l
 安装后的 `metaos-attempt-campaign` 提供相同子命令。plan/build/verify 只检查声明、provider plan 和锁，不调用 factory/open，也不调用 preflight/execute。executor 的 plan 应把自己的输入身份加入组件计划，才能在 Host 打开前检出锁漂移。运行状态为 completed/blocked/failed/cancelled/preflight_failed；退出码分别为 0/2/2/130/2。`summary.json` 是原子快照，实时状态仍须结合 ledger 和实际资源身份判断，不能只看可能过时的 running。
 
 测试专用 executor 位于 `tests/fixtures/campaign-executor`，通过独立 wheel 安装，**不随产品默认安装，不是 RoboCasa executor**。它支持文件/子进程故障注入，也可运行真实 mock composer；其分数仅表示 CPU 机制验证，不能计为模型或仿真 benchmark 成绩。
+
+`diagnose --campaign "$CAMPAIGN_OUTPUT" --output "$DIAGNOSTIC_JSON"` 无需 Bundle 或 executor，验证账本并导出安全投影；拒绝活动锁，不续跑或操作资源。preflight 错误独立保留，没有 attempt 也可诊断。见 [安全导出](diagnostic-evidence.md)。
 
 ## 已验证范围
 

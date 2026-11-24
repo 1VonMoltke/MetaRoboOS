@@ -8,17 +8,21 @@ import re
 import runpy
 import signal
 import subprocess
+import sqlite3
 import sys
 
 from metaos_harness.campaign_contracts import (AttemptObservation, CleanupEvidence,
     ExecutionError, ScoreEvidence)
 from metaos_harness.graph import Descriptor, Provider, canonical, digest
 from metaos_runtime.process import process_identity
+from metaos_diagnostics import CONTEXT_ENV, error as diagnostic_error, from_exception, project_error
+from metaos_contracts import SystemError
 
 from .audit import audit_score
 from .evidence import durable, read, retained, sha, snapshot
 from .panel import load as load_panel
 from .resources import observe, process
+from .diagnostics import failure
 
 
 CONFIG_SCHEMA = {"type": "object", "additionalProperties": False,
@@ -137,7 +141,8 @@ class LocalExecutor:
         local = self._local()
         bundle = local["verify"](Path(self.config["template_bundle"]))
         if not os.environ.get("OPENAI_API_KEY"):
-            raise ValueError("OPENAI_API_KEY is required")
+            raise SystemError("model_credentials_missing", "Required model credential is absent", 503,
+                diagnostic=diagnostic_error("preflight.credentials", "model_credentials_missing"))
         node = bundle["components"][bundle["system"]]
         checked = subprocess.run([node["paths"]["python"]["path"], "-I", "-B", "-m", "metaos_runtime", "manage", "--help"],
             env=local["environment"](), capture_output=True, text=True, timeout=30)
@@ -194,6 +199,8 @@ class LocalExecutor:
         return local, episode
 
     def execute(self, attempt, *, lock_fd, started):
+        diagnostic_context = {"run_id": attempt.run_id, "revision": attempt.revision,
+            "attempt_id": attempt.attempt_id, "case_id": attempt.case_id}
         try:
             local, episode = self._prepare(attempt)
         except Exception as exc:
@@ -202,7 +209,8 @@ class LocalExecutor:
                 marker = read(attempt.directory / "launch.json")
                 if marker == {**self._owner(attempt), "state": "preparing"}:
                     durable(attempt.directory / "launch.json", {**marker, "state": "not_launched",
-                        "error_type": type(exc).__name__})
+                        "error_type": type(exc).__name__, "diagnostic": from_exception(exc,
+                            stage="prepare", category="implementation", context=diagnostic_context)})
             return self.reconcile(attempt)
         root = self._directory(attempt)
         shutdown_budget = 5 + sum(local["cleanup_budget"](n["descriptor"])
@@ -210,13 +218,16 @@ class LocalExecutor:
         durable(root / "launch.json", {**self._owner(attempt), "state": "spawning"})
         with (root / "launcher.log").open("w") as log:
             try:
+                env = dict(os.environ)
+                env[CONTEXT_ENV] = canonical(diagnostic_context)
                 child = subprocess.Popen([sys.executable, "-I", "-B", self.config["composer"], "run", str(root / "bundle"),
                     "--output", str(root / "run"), "--timeout", str(self.expected["policy"]["timeout_s"])],
                     stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                    start_new_session=True, pass_fds=(lock_fd,))
+                    start_new_session=True, pass_fds=(lock_fd,), env=env)
             except OSError as exc:
                 durable(root / "launch.json", {**self._owner(attempt), "state": "not_launched",
-                    "error_type": type(exc).__name__, "retryable": exc.errno in {errno.EAGAIN, errno.ENOMEM}})
+                    "error_type": type(exc).__name__, "retryable": exc.errno in {errno.EAGAIN, errno.ENOMEM},
+                    "diagnostic": from_exception(exc, stage="launcher.spawn", context=diagnostic_context)})
                 return self.reconcile(attempt)
             try:
                 identity = process_identity(child.pid)
@@ -250,9 +261,12 @@ class LocalExecutor:
                 clean = snapshot(root / "audits", "cleanup", {**owner, "confirmed": True,
                     "reason": "launcher_not_called", "launch_sha256": sha(launch_path)})
                 retryable = launch.get("retryable", launch["state"] == "preparing")
-                return AttemptObservation(cleanup=CleanupEvidence(True, clean), error=ExecutionError("prepare",
-                    "launcher_not_called", category="infrastructure" if retryable else "implementation",
-                    retryable=retryable, exception=launch.get("error_type")))
+                diagnostic = project_error(launch["diagnostic"]) if launch.get("diagnostic") else diagnostic_error(
+                    "prepare", "launcher_not_called", exception=launch.get("error_type"))
+                diagnostic.update(category="infrastructure" if retryable else "implementation", retryable=retryable)
+                return AttemptObservation(cleanup=CleanupEvidence(True, clean), error=ExecutionError(diagnostic["stage"],
+                    diagnostic["code"], category=diagnostic["category"], retryable=retryable,
+                    exception=diagnostic.get("exception"), diagnostic=diagnostic, evidence_path=clean))
             episode = read(retained(root, "episode.json"))
             if any(episode.get(k) != v for k, v in owner.items()):
                 raise ValueError("Episode identity differs")
@@ -272,7 +286,15 @@ class LocalExecutor:
                 resources["confirmed"] = False
                 resources["errors"].append("launch_or_supervisor_unconfirmed")
             cleanup_path = snapshot(root / "audits", "cleanup", {**owner, **resources})
-            score, error = None, None
+            score, error, diagnostic_cleanup = None, None, ()
+            def diagnose(fallback=None, result_path=None):
+                try:
+                    return failure(attempt, fallback, result_path)
+                except (OSError, ValueError, KeyError, TypeError, sqlite3.Error) as exc:
+                    # A malformed diagnostic is not proof that cleanup failed;
+                    # retain the independent resource audit and refuse retry.
+                    return ExecutionError("audit", "diagnostic_evidence_invalid", category="verification",
+                        exception=type(exc).__name__), ()
             matches = list(run.glob("results/*/single-task/result.json"))
             if len(matches) == 1:
                 result_path = retained(run, matches[0].relative_to(run))
@@ -287,6 +309,7 @@ class LocalExecutor:
                         report = audit_score(result_path.parent, task, image=self.expected["device"]["image"],
                             agent_sha256=self.expected["agent_config_sha256"], icl=icl)
                         score = ScoreEvidence(report["success"], snapshot(root / "audits", "score", {**owner, **report}))
+                        error, diagnostic_cleanup = diagnose(result_path=result_path)
                     except (OSError, ValueError, KeyError, TypeError) as exc:
                         error = ExecutionError("audit", "native_score_audit_failed", category="verification",
                             exception=type(exc).__name__)
@@ -294,13 +317,17 @@ class LocalExecutor:
                     category = "infrastructure" if result.get("status") == "infrastructure_error" else "agent"
                     error = ExecutionError("episode", "native_unscored", category=category,
                         retryable=category == "infrastructure")
+                    error, diagnostic_cleanup = diagnose(error, result_path)
             elif len(matches) > 1:
                 error = ExecutionError("audit", "multiple_native_results", category="verification")
             else:
                 error = ExecutionError("episode", "missing_native_result", retryable=True)
+                error, diagnostic_cleanup = diagnose(error)
             return AttemptObservation(score=score, cleanup=CleanupEvidence(resources["confirmed"], cleanup_path),
-                error=error, resources=tuple(resources["resources"]), cleanup_errors=tuple(
-                    ExecutionError("cleanup", code, category="verification") for code in resources["errors"]))
+                error=error, resources=tuple(resources["resources"]), cleanup_errors=diagnostic_cleanup + tuple(
+                    ExecutionError("cleanup", code, category="verification", evidence_path=cleanup_path) for code in resources["errors"]) + tuple(
+                    ExecutionError(row["stage"], row["code"], category=row["category"], exception=row.get("exception"),
+                        diagnostic=row, evidence_path=cleanup_path) for row in resources.get("diagnostics", [])))
         except (OSError, ValueError, KeyError, TypeError) as exc:
             # Incomplete evidence never becomes proof of cleanup or a retry.
             return AttemptObservation(error=ExecutionError("audit", "evidence_incomplete", category="verification",
@@ -318,4 +345,4 @@ class ExecutorProvider(Provider):
 def provider():
     return ExecutorProvider(Descriptor("executor.robocasa_local", "0.1.0", "metaos.campaign.executor/v1",
         config_schema=CONFIG_SCHEMA, semantics={"benchmark": "robocasa365", "protocol": "robocasa-harness-vla-v1"},
-        implementation_distributions=("metaos-harness", "metaos-runtime", "metaos-contracts")), LocalExecutor)
+        implementation_distributions=("metaos-harness", "metaos-runtime", "metaos-contracts", "metaos-diagnostics")), LocalExecutor)

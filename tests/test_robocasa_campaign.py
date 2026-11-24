@@ -190,6 +190,17 @@ class ResourceTests(unittest.TestCase):
             with self.assertRaises(subprocess.TimeoutExpired):
                 container_absent(row, image=IMAGE, docker_host=None)
 
+    def test_container_query_failure_retains_stage_without_claiming_absence(self):
+        row = {"name": "metaos-robocasa-" + "a" * 16, "owner": "b" * 32, "image": IMAGE,
+            "docker_host": None, "container_id": "c" * 64}
+        write(self.run / "managed/instances/main/runtime/components/simulation/native-fixture/native-runtime.json", row)
+        with patch("metaos_robocasa_campaign.resources.subprocess.run", side_effect=subprocess.TimeoutExpired("private", 15)):
+            report = self.observe()
+        self.assertFalse(report["confirmed"])
+        self.assertEqual(report["diagnostics"][0]["stage"], "cleanup.container.inspect")
+        self.assertEqual(report["diagnostics"][0]["exception"], "TimeoutExpired")
+        self.assertNotIn("private", json.dumps(report))
+
 
 class ExecutorRecoveryTests(unittest.TestCase):
     def setUp(self):
@@ -222,6 +233,68 @@ class ExecutorRecoveryTests(unittest.TestCase):
         before = result.score.path.read_bytes()
         self.executor.reconcile(self.context)
         self.assertEqual(result.score.path.read_bytes(), before)
+
+    def test_native_first_error_and_independent_cleanup_error_survive_reconciliation(self):
+        from metaos_diagnostics import append_error, error
+        self.setup_episode()
+        result_path = self.root / "run/results/fixture/single-task/result.json"
+        result = read(result_path)
+        result.update(status="infrastructure_error", success=False, error={"code": "adapter_error",
+            "message": "private-message", "details": {"stage": "adapter.start", "exception": "SystemError"}})
+        write(result_path, result)
+        path = self.root / "run/managed/instances/main/runtime/components/simulation/native-fixture/diagnostics.jsonl"
+        path.parent.mkdir(parents=True)
+        context = {"run_id": "run", "attempt_id": "attempt", "command_id": "command", "lease_id": "lease",
+            "resource_id": "environments/fixture", "control_epoch": 1}
+        append_error(path, error("native.http", "native_request_rejected", native={"code": "reset_timeout",
+            "exception": "TimeoutError", "operation": "reset"}, context=context))
+        append_error(path, error("native.stop", "stop_unconfirmed", context=context), cleanup=True)
+        observation = self.executor.reconcile(self.context)
+        self.assertEqual(observation.error.stage, "native.http")
+        self.assertEqual(observation.error.diagnostic["native"]["code"], "reset_timeout")
+        self.assertEqual(observation.cleanup_errors[0].code, "stop_unconfirmed")
+        self.assertTrue(observation.cleanup.confirmed)
+        self.assertTrue(observation.error.evidence_path.is_file())
+        self.assertNotIn("private-message", observation.error.evidence_path.read_text())
+
+    def test_scored_attempt_keeps_adapter_cleanup_cause_without_inventing_execution_error(self):
+        from metaos_diagnostics import append_error, error
+        self.setup_episode()
+        path = self.root / "run/results/fixture/single-task/diagnostics.jsonl"
+        append_error(path, error("adapter.close", "lease_release_failed", context={"attempt_id": "attempt"}), cleanup=True)
+        observation = self.executor.reconcile(self.context)
+        self.assertIs(observation.score.success, False)
+        self.assertIsNone(observation.error)
+        self.assertEqual(observation.cleanup_errors[0].code, "lease_release_failed")
+        self.assertTrue(observation.cleanup_errors[0].evidence_path.is_file())
+        self.assertTrue(observation.cleanup.confirmed)
+
+    def test_other_attempt_diagnostics_refuse_retry_without_losing_cleanup_audit(self):
+        from metaos_diagnostics import append_error, error
+        self.setup_episode()
+        result_path = self.root / "run/results/fixture/single-task/result.json"
+        result = read(result_path)
+        result.update(status="infrastructure_error", success=False)
+        write(result_path, result)
+        append_error(result_path.parent / "diagnostics.jsonl", error("reset", "failed", context={"attempt_id": "other"}))
+        observation = self.executor.reconcile(self.context)
+        self.assertEqual(observation.error.code, "diagnostic_evidence_invalid")
+        self.assertFalse(observation.error.retryable)
+        self.assertTrue(observation.cleanup.confirmed)
+
+    def test_legacy_unscored_result_preserves_stage_and_exception(self):
+        self.setup_episode()
+        result_path = self.root / "run/results/fixture/single-task/result.json"
+        result = read(result_path)
+        result.update(status="agent_error", success=False, error={"code": "agent_error", "message": "private",
+            "details": {"stage": "agent.act", "exception": "RpcError", "secret": "do-not-copy"}})
+        write(result_path, result)
+        observation = self.executor.reconcile(self.context)
+        self.assertEqual((observation.error.stage, observation.error.code, observation.error.exception),
+            ("agent.act", "agent_error", "RpcError"))
+        self.assertEqual(observation.error.category, "agent")
+        self.assertFalse(observation.error.retryable)
+        self.assertNotIn("do-not-copy", observation.error.evidence_path.read_text())
 
     def test_starting_gap_and_missing_launch_journal_do_not_allow_retry(self):
         self.setup_episode(state="spawning")

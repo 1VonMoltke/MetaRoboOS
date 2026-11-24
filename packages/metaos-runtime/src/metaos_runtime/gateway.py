@@ -13,6 +13,7 @@ from jsonschema import Draft202012Validator
 from metaos_contracts import ActionValidationAPI, ArtifactAPI, CommandRequest, LeaseGrant, StateSample, SystemError, TERMINAL
 
 from metaos_contracts.lifecycle import Deadline, deadline_scope
+from metaos_diagnostics import from_exception, scope
 
 from .composition import fingerprint
 from .store import Store
@@ -200,6 +201,7 @@ class Gateway:
                     raise SystemError("resource_busy", "Resource already has an active action")
                 now = time.monotonic_ns()
                 record = {"command_id": request.command_id, "resource_id": request.resource_id,
+                          "capability": request.capability,
                           "owner": owner, "status": "accepted", "reason": None, "feedback": {}, "result": {},
                           "created_at_ns": now, "updated_at_ns": now, "clock_id": self.clock_id}
                 active = Active(request, owner, record, digest)
@@ -225,12 +227,21 @@ class Gateway:
             self.store.event("command_update", **active.record)
 
     @staticmethod
-    def _error_info(exc):
-        return {"exception": type(exc).__name__, "code": getattr(exc, "code", None),
-                "http_status": getattr(exc, "status", None)}
+    def _error_info(exc, *, stage="device.execute"):
+        return from_exception(exc, stage=stage)
 
     def _stop(self, slot, active, reason, status="cancelled", execution_error=None):
-        diagnostics = {} if execution_error is None else {"execution_error": self._error_info(execution_error)}
+        previous = active.record.get("result", {}).get("execution_error")
+        first = previous or (self._error_info(execution_error) if execution_error is not None else None)
+        diagnostics = {} if first is None else {"execution_error": first}
+        if execution_error is not None:
+            # Commit the first cause before stop may block, fail or the Worker
+            # may die. Cleanup must never replace this independently stored fact.
+            try:
+                self._publish(active, "executing", result=diagnostics)
+            except Exception as exc:
+                # A failed diagnostic write must not skip the physical stop.
+                diagnostics["persistence_error"] = self._error_info(exc, stage="diagnostic.persist")
         try:
             # Cancellation needs its own bounded stop opportunity even when the
             # command validity has expired. Shutdown may shorten that budget.
@@ -246,12 +257,18 @@ class Gateway:
             self._publish(active, status, reason, result={**diagnostics,
                 "state": slot.device.read_state(self.clock_id).model_dump(mode="json")})
         except Exception as exc:
-            diagnostics["stop_error"] = self._error_info(exc)
+            diagnostics["stop_error"] = self._error_info(exc, stage="device.stop")
             slot.fault = True
             self.store.fault(slot.descriptor.resource_id, "stop_unconfirmed")
             self._publish(active, "outcome_unknown", "stop_unconfirmed", result=diagnostics)
 
     def _execute(self, slot, active):
+        request = active.request
+        with scope(resource_id=request.resource_id, lease_id=request.lease_id,
+                   control_epoch=request.control_epoch, command_id=request.command_id):
+            self._execute_command(slot, active)
+
+    def _execute_command(self, slot, active):
         operation, started = None, time.monotonic()
         try:
             while True:

@@ -46,7 +46,7 @@ class WorkerClient:
                 return json.load(response)
         except HTTPError as exc:
             data = json.load(exc)["error"]
-            raise SystemError(data["code"], data["message"], exc.code) from None
+            raise SystemError(data["code"], data["message"], exc.code, diagnostic=data.get("diagnostic")) from None
         except (OSError, ValueError):
             raise SystemError("worker_unavailable", "Execution worker did not confirm the operation; query its existing identity", 503) from None
 

@@ -64,12 +64,12 @@ def install(args):
     wheels = output / "wheels"
     wheels.mkdir()
     call([args.base_env / "bin/python", "-m", "pip", "wheel", "--no-deps", "--no-build-isolation", "--wheel-dir", wheels,
-          project / "packages/metaos-harness", project / "plugins/roborsi-components",
+          project / "packages/metaos-diagnostics", project / "packages/metaos-harness", project / "plugins/roborsi-components",
           project / "plugins/roborsi-libero-device", source], log)
     os_python = output / "os-env/bin/python"
     call([args.os_base_python, "-m", "venv", output / "os-env"], log)
     call([os_python, "-m", "pip", "install", "--no-index", "--find-links", args.os_wheelhouse,
-          "metaos-runtime==0.2.0", wheels / "metaos_roborsi_libero_device-0.1.0-py3-none-any.whl"], log)
+          "--find-links", wheels, "metaos-runtime==0.2.0", wheels / "metaos_roborsi_libero_device-0.1.0-py3-none-any.whl"], log)
     call([args.conda, "create", "--offline", "--yes", "--clone", args.base_env, "--prefix", output / "harness-env"], log, env=clone_env)
     hp = output / "harness-env/bin/python"
     # Neither the original editable project nor unrelated hardware/TUI plugins
@@ -77,7 +77,7 @@ def install(args):
     # code outside the frozen runtime. Original robot policy files are retained.
     call([hp, "-m", "pip", "uninstall", "--yes", "roborsi", "lerobot", "rerun-sdk"], log)
     call([hp, "-m", "pip", "install", "--no-index", "--no-deps", "--find-links", wheels,
-          "metaos-harness==0.1.0", "metaos-roborsi-baseline==0.1.0", "metaos-roborsi-components==0.1.0"], log)
+          "metaos-diagnostics==0.1.0", "metaos-harness==0.1.0", "metaos-roborsi-baseline==0.1.0", "metaos-roborsi-components==0.1.0"], log)
     call([hp, "-I", "-B", "-m", "metaos_harness.cli", "plan", "--spec", project / "configs/roborsi-libero.harness.yaml"], log)
     receipt = {"api": "metaos.roborsi-install/v1", "os_python": str(os_python), "harness_python": str(hp),
         "baseline_environment": str(args.base_env.absolute()), "source": str(args.source.absolute()),

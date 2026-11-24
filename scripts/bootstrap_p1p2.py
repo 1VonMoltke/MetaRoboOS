@@ -69,7 +69,7 @@ def main():
         wheels = work / "wheels"
         shutil.copytree(vendor / "wheels", wheels)
         shutil.copyfile(vendor / "source.json", work / "vendor-source.json")
-        packages = [project / p for p in ["packages/metaos-contracts", "packages/metaos-runtime", "plugins/mock-arm",
+        packages = [project / p for p in ["packages/metaos-diagnostics", "packages/metaos-contracts", "packages/metaos-runtime", "plugins/mock-arm",
             "plugins/joint-degrees", "plugins/libero-device", "plugins/libero-harness"]]
         run("build", [sys.executable, "-I", "-B", "-m", "pip", "--isolated", "wheel", "--no-index", "--no-deps",
             "--no-build-isolation", "--no-cache-dir", "--wheel-dir", wheels, *packages])

@@ -63,7 +63,8 @@ def main():
     wheels = work / "wheels"
     shutil.copytree(vendor / "wheels", wheels)
     shutil.copyfile(vendor / "source.json", work / "vendor-source.json")
-    packages = [project / "packages/metaos-contracts", project / "packages/metaos-runtime", project / "plugins/mock-arm"]
+    packages = [project / "packages/metaos-diagnostics", project / "packages/metaos-contracts",
+                project / "packages/metaos-runtime", project / "plugins/mock-arm"]
     run("build-packages", [sys.executable, "-I", "-B", "-m", "pip", "--isolated", "wheel", "--no-index",
         "--no-deps", "--no-build-isolation", "--no-cache-dir", "--wheel-dir", wheels, *packages])
     provenance = json.loads((wheels / "wheel-provenance.json").read_text())

@@ -14,6 +14,7 @@ from jsonschema import Draft202012Validator
 from packaging.specifiers import SpecifierSet
 from metaos_contracts import DeviceAPI, SystemError, SystemSpec
 from metaos_contracts.lifecycle import Lifecycle, deadline_scope, lifecycle_scope, timeout_for
+from metaos_diagnostics import append_error, from_exception
 from roborsi.contracts import ComponentContext, ComponentDescriptor, ComponentHandle, ComponentPlan, PreparedComponent
 from roborsi.contracts.business import require_capability
 
@@ -162,7 +163,7 @@ def resolve(spec, root, registry=None):
 
     for name in sorted(spec.components):
         visit(name)
-    plans, records, packages = {}, {}, {"metaos-runtime", "metaos-contracts", "roborsi-sdk"}
+    plans, records, packages = {}, {}, {"metaos-runtime", "metaos-contracts", "metaos-diagnostics", "roborsi-sdk"}
     for name in order:
         node = spec.components[name]
         descriptor = descriptors[name]
@@ -189,6 +190,15 @@ def open_system(resolved, workspace, *, lifecycle=None):
         raise SystemError("lock_changed", "System inputs changed since planning")
     lifecycle = lifecycle or Lifecycle()
     stack = ExitStack()
+    workspace = Path(workspace)
+    workspace.mkdir(parents=True, exist_ok=True)
+    primary, stage = None, "system.open"
+    def close_handle(handle, name):
+        try:
+            handle.close()
+        except BaseException as exc:
+            append_error(workspace / "diagnostics.jsonl", from_exception(exc, stage="component.close." + name), cleanup=True)
+            raise
     try:
         handles, resources = {}, {}
         with lifecycle_scope(lifecycle), deadline_scope(lifecycle.startup_deadline):
@@ -197,18 +207,22 @@ def open_system(resolved, workspace, *, lifecycle=None):
                 context = ComponentContext(Path(workspace) / "components" / name, root=resolved.root,
                                            bindings={port: handles[target] for port, target in node.bindings.items()})
                 provider = resolved.registry.provider(node.component, node.version)
+                stage = "component.prepare." + name
                 plan.verify_inputs()
                 timeout_for(3600.)
                 prepared = provider.prepare(plan, context)
                 if not isinstance(prepared, PreparedComponent) or prepared.plan != plan:
                     raise SystemError("invalid_prepared", "Provider changed its plan during prepare")
+                stage = "component.open." + name
                 handle = provider.open(prepared, context)
                 if not isinstance(handle, ComponentHandle) or handle.component_id != node.component:
                     if isinstance(handle, ComponentHandle):
                         handle.close()
                     raise SystemError("invalid_handle", "Provider returned an invalid handle")
-                handles[name] = stack.enter_context(handle)
+                handles[name] = handle.__enter__()
+                stack.callback(close_handle, handle, name)
                 timeout_for(3600.)
+        stage = "system.exports"
         domains = set()
         for alias in resolved.spec.exports:
             value = handles[alias].value
@@ -222,7 +236,17 @@ def open_system(resolved, workspace, *, lifecycle=None):
                 raise SystemError("control_domain_conflict", "Overlapping devices and adapters must expose one control authority", 400)
             domains.add(domain)
             resources[descriptor.resource_id] = value
+        stage = "system.run"
         yield resources
+    except BaseException as exc:
+        primary = exc
+        append_error(workspace / "diagnostics.jsonl", from_exception(exc, stage=stage,
+            category="cancelled" if isinstance(exc, (KeyboardInterrupt, SystemExit)) else "infrastructure"))
+        raise
     finally:
         with deadline_scope(lifecycle.begin_cleanup(), replace=True):
-            stack.close()
+            try:
+                stack.close()
+            except BaseException:
+                if primary is None:
+                    raise

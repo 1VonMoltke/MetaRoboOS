@@ -68,9 +68,9 @@ def main():
                 raise ValueError("Baseline wheel identity differs: " + path.name)
             shutil.copyfile(path, staging / "wheels" / path.name)
         local = [row for row in json.loads((args.metaos_wheels / "wheel-provenance.json").read_text())
-            if row["name"] in {"metaos-contracts", "metaos-runtime"}] + [app_provenance]
+            if row["name"] in {"metaos-contracts", "metaos-runtime", "metaos-diagnostics"}] + [app_provenance]
         for row in local:
-            if row["name"] not in {"metaos-contracts", "metaos-runtime", "metaos-libero-harness"}:
+            if row["name"] not in {"metaos-contracts", "metaos-runtime", "metaos-diagnostics", "metaos-libero-harness"}:
                 continue
             path = (app_wheels if row["name"] == meta["name"] else args.metaos_wheels) / row["wheel"]
             if sha(path) != row["sha256"]:
@@ -100,7 +100,7 @@ def main():
             shutil.copyfile(project / "scripts" / name, staging / "scripts" / name)
         shutil.copytree(project / "tests/harness", staging / "tests")
         (staging / "wheel-provenance.json").write_text(json.dumps({"baseline_fingerprint": source["fingerprint"],
-            "metaos": [row for row in local if row["name"] in {"metaos-contracts", "metaos-runtime", "metaos-libero-harness"}]}, indent=2))
+            "metaos": [row for row in local if row["name"] in {"metaos-contracts", "metaos-runtime", "metaos-diagnostics", "metaos-libero-harness"}]}, indent=2))
         doc = {"api": "metaos.harness/v1", "schema_version": 1, "packages": packages,
             "python": {"implementation": platform.python_implementation(), "version": ".".join(platform.python_version_tuple()[:2]),
                 "system": platform.system(), "machine": platform.machine()},

@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import random
 import re
+from metaos_diagnostics import from_exception
 
 from .attempts import AttemptLedger
 from .campaign_contracts import (AttemptContext, AttemptObservation, CampaignAPI, CleanupEvidence,
@@ -77,7 +78,8 @@ class Campaign:
         if not isinstance(error, ExecutionError):
             raise TypeError("Executor errors must be structured ExecutionError values")
         ledger.record_error(identifier, stage=error.stage, code=error.code,
-            category=error.category, retryable=error.retryable, exception=error.exception, cleanup=cleanup)
+            category=error.category, retryable=error.retryable, exception=error.exception, cleanup=cleanup,
+            diagnostic=error.diagnostic, evidence_path=error.evidence_path)
 
     def _observe(self, ledger, identifier, observation):
         if not isinstance(observation, AttemptObservation):
@@ -176,10 +178,12 @@ class Campaign:
                 return ledger.summary(status="completed")
             try:
                 self.executor.preflight(output)
-            except (KeyboardInterrupt, SystemExit):
+            except (KeyboardInterrupt, SystemExit) as exc:
+                ledger.record_preflight_error(from_exception(exc, stage="preflight", code="interrupted", category="cancelled"))
                 return ledger.summary(status="cancelled")
-            except Exception:
+            except Exception as exc:
                 # Do not store possibly credential-bearing exception messages.
+                ledger.record_preflight_error(from_exception(exc, stage="preflight", code="preflight_failed"))
                 return ledger.summary(status="preflight_failed")
             for case in ledger.cases():
                 while True:
@@ -205,4 +209,4 @@ def campaign():
     return Provider(Descriptor("campaign.transactional", "0.1.0", "metaos.campaign/v1",
         requires={"executor": "metaos.campaign.executor/v1"}, config_schema=CONFIG_SCHEMA,
         semantics={"attempts": "transactional", "score_cleanup": "independent",
-                   "unknown_execution": "observe_only"}), Campaign)
+                   "unknown_execution": "observe_only"}, implementation_distributions=("metaos-diagnostics",)), Campaign)

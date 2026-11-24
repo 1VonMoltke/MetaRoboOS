@@ -17,6 +17,9 @@ def _campaign_graph(resolved):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
+    diagnostic = sub.add_parser("diagnose", help="Export safe, verified offline campaign evidence; no providers opened")
+    diagnostic.add_argument("--campaign", type=Path, required=True)
+    diagnostic.add_argument("--output", type=Path, required=True)
     for command in ("plan", "build"):
         child = sub.add_parser(command, help="Resolve declarations without opening providers")
         child.add_argument("--spec", type=Path, required=True)
@@ -29,7 +32,10 @@ def main(argv=None):
             child.add_argument("--output", type=Path, required=True)
             child.add_argument("--resume", action="store_true")
     args = parser.parse_args(argv)
-    if args.command in {"plan", "build"}:
+    if args.command == "diagnose":
+        from .diagnostics import export_campaign
+        result = export_campaign(args.campaign, args.output)
+    elif args.command in {"plan", "build"}:
         resolved = resolve(read(args.spec))
         _campaign_graph(resolved)
         result = ({"api": "metaos.harness-plan/v1", "fingerprint": digest(resolved.lock),

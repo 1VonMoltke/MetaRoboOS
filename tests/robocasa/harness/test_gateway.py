@@ -13,6 +13,7 @@ from contextlib import redirect_stdout
 from unittest.mock import patch
 
 from metaos_contracts import SystemError
+from metaos_diagnostics import error as diagnostic_error
 from metaos_robocasa_harness import GatewayAdapter, main, select_task
 from metaos_runtime.client import Client, OutcomeUnknown
 from roborsi.evaluation.deadline import CaseDeadline
@@ -154,6 +155,31 @@ class HarnessTests(unittest.TestCase):
         self.client = FixtureClient(self.root)
         self.adapter = GatewayAdapter(self.client, RESOURCE, evidence=self.root / "gateway.jsonl", lease_ttl_s=.8)
         self.addCleanup(self.adapter.close)
+
+    def test_failed_command_retains_native_cause_and_cleanup_error_in_evidence(self):
+        self.adapter.start(TASK, "episode", timeout_s=5.)
+        cause = diagnostic_error("native.reset", "startup_timeout", native={"operation": "reset"})
+        stop = diagnostic_error("device.stop", "stop_failed")
+        with patch.object(self.client, "wait", return_value={"status": "outcome_unknown", "reason": "stop_unconfirmed",
+                "result": {"execution_error": {**cause, "message": "private-secret"}, "stop_error": stop}}):
+            with self.assertRaises(SystemError) as raised:
+                self.adapter._execute("simulation.finish/v1", {"episode_id": "episode"}, 5.)
+        self.assertEqual(raised.exception.diagnostic["code"], "startup_timeout")
+        rows = [json.loads(line) for line in (self.root / "gateway.jsonl").read_text().splitlines()]
+        terminal = next(row for row in reversed(rows) if row["event"] == "command_result")
+        self.assertEqual(terminal["errors"]["stop_error"]["code"], "stop_failed")
+        journal = (self.root / "diagnostics.jsonl").read_text()
+        self.assertIn("startup_timeout", journal)
+        self.assertNotIn("private-secret", journal)
+
+    def test_lease_acquisition_failure_is_saved_before_any_command(self):
+        with patch.object(self.client, "acquire", side_effect=SystemError("lease_transport_failed", "private-secret", 503)):
+            with self.assertRaises(SystemError):
+                self.adapter.start(TASK, "episode", timeout_s=5.)
+        record = json.loads((self.root / "diagnostics.jsonl").read_text())["error"]
+        self.assertEqual((record["stage"], record["code"]), ("adapter.start", "lease_transport_failed"))
+        self.assertEqual(self.client.submissions, [])
+        self.assertNotIn("private-secret", json.dumps(record))
 
     def run_case(self, agent):
         store = ResultStore(self.root / "store")

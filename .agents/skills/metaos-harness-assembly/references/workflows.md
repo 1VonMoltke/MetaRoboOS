@@ -105,6 +105,8 @@ prepare 读取现有感知模型与机器人 cache，不隐式下载；可以用
 
 ## E. 自定义外层资源与工作区
 
+事务化 campaign 结束或阻塞后，可用 `"$CAMPAIGN_PY" -I -B -m metaos_harness.campaign_cli diagnose --campaign "$CAMPAIGN_OUTPUT" --output "$DIAGNOSTIC_JSON"` 导出安全诊断；无需 Bundle/provider，活动锁会拒绝。资源是历史观察，导出不会续跑或清理。不要直接打包原始日志/credentials/模型请求给外部。见 [诊断证据](../../../../docs/diagnostic-evidence.md)。
+
 RoboCasa 原生初始化超时、Docker 启动对账及容器删除后的日志保留，见 [运行恢复说明](../../../../docs/robocasa-runtime-recovery.md)。启用 `native_startup_timeout_s` 必须使用匹配的新镜像并重建锁；慢启动时显式设置 system 资源的 `startup_timeout_s`（例如 300 秒），使外层与 Worker 等待一致。停止未确认时不得重放动作或直接接续下一条。
 
 已有组件之外的应用或服务，按 [本地装配文档](../../../../docs/local-composition.md) 写资源池：

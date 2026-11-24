@@ -14,6 +14,7 @@ import uuid
 
 from metaos_contracts.lifecycle import Deadline, deadline_scope
 from metaos_runtime.native import cleanup_native
+from metaos_diagnostics import append_error, error
 
 
 @unittest.skipUnless(os.environ.get("METAOS_TEST_DOCKER_HOST") and os.environ.get("METAOS_TEST_DOCKER_IMAGE"),
@@ -41,6 +42,9 @@ class DockerCleanupIntegrationTests(unittest.TestCase):
                 journal.parent.mkdir(parents=True)
                 journal.write_text(json.dumps({"name": name, "owner": owner, "image": image,
                     "docker_host": host, "container_id": identifier}))
+                diagnostic = journal.parent / "diagnostics.jsonl"
+                self.assertTrue(append_error(diagnostic, error("native.fixture", "fixture_failure", context={
+                    "container_id": identifier, "container_name": name, "container_owner": owner, "image": image})))
                 removes = []
                 def lose_remove_reply(args, **kwargs):
                     result = original(args, **kwargs)
@@ -55,6 +59,9 @@ class DockerCleanupIntegrationTests(unittest.TestCase):
                 self.assertTrue(result[0]["container_absent"])
                 self.assertFalse(result[0]["physical_stop_confirmation"])
                 self.assertTrue(json.loads(journal.read_text())["cleanup"]["container_absent"])
+                retained = json.loads(diagnostic.read_text())["error"]
+                self.assertEqual(retained["correlation"]["container_id"], identifier)
+                self.assertEqual(retained["code"], "fixture_failure")
                 checked = docker("inspect", name)
                 self.assertNotEqual(checked.returncode, 0)
                 self.assertIn("No such", checked.stderr)

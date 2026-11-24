@@ -19,6 +19,7 @@ from urllib.request import ProxyHandler, Request, build_opener
 from jsonschema import Draft202012Validator
 from metaos_contracts.lifecycle import cleanup_scope, timeout_for
 from metaos_contracts import CapabilityDescriptor, ResourceDescriptor, StateSample, SystemError, TickResult
+from metaos_diagnostics import append_error, error, from_exception
 from roborsi.contracts import Capability, ComponentDescriptor, ComponentHandle, ComponentPlan, PreparedComponent
 
 RESET = "simulation.reset/v1"
@@ -40,6 +41,8 @@ class Operation:
         try:
             self.device.execute(self.capability, arguments)
         except Exception as exc:
+            append_error(self.device.workspace / "diagnostics.jsonl", from_exception(exc,
+                stage="native.execute", context=self.device.diagnostic_identity()), cleanup=self.capability == ABORT)
             self.error = exc
         finally:
             self.done.set()
@@ -84,11 +87,15 @@ class RoboCasaDevice:
             self.last_health = time.monotonic_ns()
             self.health_thread = threading.Thread(target=self.watch_health, daemon=True)
             self.health_thread.start()
-        except Exception:
+        except Exception as exc:
+            append_error(self.workspace / "diagnostics.jsonl", from_exception(exc,
+                stage="device.open", context=self.diagnostic_identity()))
             try:
                 with cleanup_scope():
                     self.remove_container()
             except Exception as cleanup_error:
+                append_error(self.workspace / "diagnostics.jsonl", from_exception(cleanup_error,
+                    stage="device.open.cleanup", context=self.diagnostic_identity()), cleanup=True)
                 self.diagnostic("partial_open_cleanup_failed", error_type=type(cleanup_error).__name__,
                     error_code=getattr(cleanup_error, "code", None))
             raise
@@ -105,14 +112,17 @@ class RoboCasaDevice:
         except subprocess.TimeoutExpired:
             self.diagnostic("docker_timeout", operation=arguments[0], timeout_s=timeout,
                 elapsed_s=time.monotonic() - started)
-            raise SystemError("native_runtime_timeout", "Native Docker command timed out; reconcile owned container state", 503) from None
+            raise SystemError("native_runtime_timeout", "Native Docker command timed out; reconcile owned container state", 503,
+                diagnostic=error("docker." + arguments[0], "native_runtime_timeout", exception="TimeoutExpired",
+                    context=self.diagnostic_identity())) from None
         if time.monotonic() - started >= 1:
             self.diagnostic("docker_slow", operation=arguments[0], elapsed_s=time.monotonic() - started)
         if result.returncode:
             if allow_missing and arguments[0] == "inspect" and (
                     "No such object:" in result.stderr or "No such container:" in result.stderr):
                 return ""
-            raise SystemError("native_runtime_error", "Owned native container operation failed; inspect retained runtime logs", 503)
+            raise SystemError("native_runtime_error", "Owned native container operation failed; inspect retained runtime logs", 503,
+                diagnostic=error("docker." + arguments[0], "native_runtime_error", context=self.diagnostic_identity()))
         return result.stdout.strip()
 
     def owned_container(self, *, timeout=15):
@@ -261,16 +271,33 @@ class RoboCasaDevice:
         except HTTPError as exc:
             # Preserve selected native error fields before teardown. No headers,
             # tokens, observations or arbitrary server messages enter this log.
+            native = {}
             try:
-                body = json.loads(exc.read(65537))
+                raw = exc.read(65537)
+                body = json.loads(raw) if len(raw) <= 65536 else {}
                 error = body.get("error", {})
                 details = error.get("details", {})
+                native = {"code": error.get("code"), "exception": details.get("exception"),
+                    "operation": details.get("operation")}
                 self.diagnostic("native_http_error", method=method, path=path, http_status=exc.code,
                     native_code=error.get("code"), native_exception=details.get("exception"),
                     native_operation=details.get("operation"))
             except (OSError, ValueError, TypeError, AttributeError):
                 pass
-            raise SystemError("native_request_rejected", "Native benchmark rejected the requested operation", exc.code) from None
+            diagnostic = from_exception(exc, stage="native.http", code="native_request_rejected",
+                context=self.diagnostic_identity())
+            diagnostic.update(http_status=exc.code, native=native)
+            from metaos_diagnostics import project_error
+            diagnostic = project_error(diagnostic)
+            raise SystemError("native_request_rejected", "Native benchmark rejected the requested operation", exc.code,
+                diagnostic=diagnostic) from None
+
+    def diagnostic_identity(self):
+        container = getattr(self, "container", None) or {}
+        config = getattr(self, "config", {})
+        return {"resource_id": config.get("resource_id", "environments/robocasa365"), "episode_id": getattr(self, "episode_id", None),
+            "container_name": container.get("name"), "container_owner": container.get("owner"),
+            "container_id": container.get("container_id"), "image": config.get("image")}
 
     def diagnostic(self, event, **values):
         try:

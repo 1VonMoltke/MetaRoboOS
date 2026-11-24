@@ -45,7 +45,8 @@ class Client:
                 return json.load(response)
         except HTTPError as exc:
             error = json.load(exc)["error"]
-            raise SystemError(error["code"], error["message"], exc.code) from None
+            raise SystemError(error["code"], error["message"], exc.code,
+                diagnostic=error.get("diagnostic")) from None
 
     def info(self):
         return self.request("GET", "/v1/info")

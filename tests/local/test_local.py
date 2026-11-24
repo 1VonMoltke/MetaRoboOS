@@ -19,7 +19,9 @@ module.loader.exec_module(local)
 
 class LocalCompositionTests(unittest.TestCase):
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory(dir=ROOT / "work")
+        test_root = Path(os.environ.get("METAOS_TEST_ROOT", ROOT / "work"))
+        test_root.mkdir(parents=True, exist_ok=True)
+        self.temporary = tempfile.TemporaryDirectory(dir=test_root)
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         self.pool = self.root / "pool"
