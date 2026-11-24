@@ -3,12 +3,12 @@ import argparse
 import json
 from pathlib import Path
 import runpy
-import subprocess
 import tempfile
 
 from metaos_harness.cli import build
 
 from .executor import inputs
+from .policy import identify_agent
 
 
 def selected_count(value):
@@ -39,15 +39,12 @@ def main(argv=None):
     bundle = local["verify"](args.template_bundle.absolute())
     app = bundle["components"][bundle["application"]]
     source = bundle["components"][app["bindings"]["context"]]["paths"]["source"]["path"]
-    loaded = subprocess.run([app["paths"]["python"]["path"], "-I", "-B", "-c",
-        "from metaos_robocasa_harness.agent_service import load_config;import sys;print(load_config(sys.argv[1]).fingerprint)",
-        str(Path(source) / "agent.json")], env=local["environment"](), capture_output=True, text=True, timeout=120)
-    if loaded.returncode:
-        raise ValueError("Cannot identify native Agent configuration; inspect the prepared environment")
+    loaded = identify_agent(app['paths']['python']['path'], Path(source) / 'agent.json', local['environment']())
     spec = {"api": "metaos.harness-spec/v1", "entrypoint": "campaign", "components": {
         "executor": {"component": "executor.robocasa_local", "config": {
             "template_bundle": str(args.template_bundle.absolute()), "composer": str(args.composer.absolute()),
-            "panel": str(args.panel.absolute()), "agent_config_sha256": loaded.stdout.strip(), "timeout_s": args.timeout}},
+            "panel": str(args.panel.absolute()), "agent_config_sha256": loaded['fingerprint'],
+            "agent_policy": loaded, "timeout_s": args.timeout}},
         "campaign": {"component": "campaign.transactional", "bindings": {"executor": "executor"},
             "config": {"count": args.count, "infra_retries": args.infra_retries}}}}
     if args.count != "all" and args.count > len(inputs(spec["components"]["executor"]["config"])["cases"]):

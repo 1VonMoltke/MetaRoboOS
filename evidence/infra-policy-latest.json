@@ -1,0 +1,35 @@
+{
+  "created_at": "2026-11-24T12:03:06.686012+00:00",
+  "status": "passed",
+  "scope": "P1-4 frozen experiment manifest, native composed policy, immutable revisions and offline segmented reports",
+  "total_passed": 192,
+  "gpu_evaluation": false,
+  "artifacts": {
+    "summary": "/data2/xzx/MetaRoboOS/infra-policy-20261124/validation-summary.json",
+    "source_verification": "/data2/xzx/MetaRoboOS/infra-policy-20261124/source-verification.json",
+    "template_qualification": "/data2/xzx/MetaRoboOS/infra-policy-20261124/template-qualification.json",
+    "cpu_qualification": "/data2/xzx/MetaRoboOS/infra-policy-20261124/cpu-qualification.json",
+    "owned_processes": "/data2/xzx/MetaRoboOS/infra-policy-20261124/owned-processes.json",
+    "storage_scenarios": "/data2/xzx/MetaRoboOS/infra-policy-20261124/storage-scenarios.json",
+    "build_script": "/data2/xzx/MetaRoboOS/infra-policy-20261124/build.py",
+    "test_script": "/data2/xzx/MetaRoboOS/infra-policy-20261124/qualify.py",
+    "template_script": "/data2/xzx/MetaRoboOS/infra-policy-20261124/qualify_template.py",
+    "cpu_script": "/data2/xzx/MetaRoboOS/infra-policy-20261124/qualify_cpu.py",
+    "verification_script": "/data2/xzx/MetaRoboOS/infra-policy-20261124/verify.py",
+    "contract": "/data2/xzx/MetaRoboOS/infra-policy-20261124/experiment-policy-contract.md"
+  },
+  "sha256": {
+    "summary": "d1b8988df92df6f0881ec4dbbbe9fcc4fc5b119af20beb5aed5b7fa2cd6ff645",
+    "source_verification": "9f581182588ceeb72d4ecb5efcc7298f58f68c5babd81bec2a0b387642ca262f",
+    "template_qualification": "f1975251c5f041123e465d10cad8cde2281aaf3d77ba4d9a0724b2a91db0dbd9",
+    "cpu_qualification": "feae3fda94f37f2de80bdb2a6bbd56804dc9c82c72e9c5ce0a8e6ed949f5aa62",
+    "owned_processes": "8fad2c308b17da89286c84cf239a1d912c2c6d04c2ab161b8d4a2ed7d7715c27",
+    "storage_scenarios": "a56c4166abbe7b76f1048a8b3a362d8d05cce7e4021df0beacac03cc0550f4bc",
+    "build_script": "4b4c22d77c472f879390d31fb3e8eeb1071d68425487081fa584d2ed012bedcb",
+    "test_script": "f70ddf3683ee955c30ac21e893bb4dc995aceacbb7a445a284ef24f7ffa21a76",
+    "template_script": "0bc1fb43690f144bf4f732771b2a1fb590cc4987c694906d5e50d5d9cc5be450",
+    "cpu_script": "1f80e6c7ed32ef96f975a59755ada3b83fe5f6f3d84b38aa0ae99a2adf4247c6",
+    "verification_script": "0d33d70f020c60ecfdc2df3d7860919342c571b024e81bd11e78766cef4b2b1a",
+    "contract": "2646b44209eb8727124c5a3f525f70b618bd7bee8e748fcbd4cbd5e0582007c3"
+  }
+}

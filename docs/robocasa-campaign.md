@@ -15,6 +15,7 @@ executor 消费一个已构建的 RoboCasa 本地模板 Bundle、显式 panel、
 ```text
 campaign-output/
   campaign.json                 # 不可变 run_id、工作区、manifest/revision
+  experiment.json               # 冻结政策、输入与实现身份的独立快照
   campaign.lock
   attempts.sqlite3              # 事务状态与事件链
   summary.json                  # 原子快照
@@ -31,7 +32,7 @@ campaign-output/
     audits/error-<sha256>.json   # 首错、清理子错与诊断源哈希
 ```
 
-不为每个任务复制整棵源资产；只替换 context 的任务文件引用。派生时重新构建并核对其他输入及 OS plan 与模板一致，禁止改写旧模板或原生环境。改变模型、ICL、镜像、解释器或预算时，应创建新模板和 campaign Bundle；旧 campaign 不接受身份漂移后的 `--resume`。
+不为每个任务复制整棵源资产；只替换 context 的任务文件引用。派生时重新构建并核对其他输入及 OS plan 与模板一致，禁止改写旧模板或原生环境。改变模型、ICL、镜像、解释器或预算时，应创建新模板和 campaign Bundle；旧 campaign 不接受身份漂移后的 `--resume`。构建辅助入口自动收集 `agent_policy` 公开投影，preflight 核对原生继承配置解析结果。模型名不证明远端权重身份，未显式配置的默认值由已锁实现字节约束。见 [冻结政策与分段报告](experiment-policy.md)。
 
 ## 准备与启动
 
@@ -80,4 +81,4 @@ preflight 失败保留结构化原因，不分配 attempt。新版本关联 run/
 
 本阶段验证包括已安装 wheel 的组件发现、业务图 plan/build/verify、RoboCasa 评分/清理及故障注入、真实 launcher 与事务编排器组合；另使用真实 RoboCasa 资源模板验证派生 Bundle、内容锁及缺少凭据时零 attempt 启动。历史同批 68 条原生产物只读审计全部通过，仍为 29 成功、39 任务失败，保留历史混合政策和清理限制。
 
-**本阶段没有新运行 GPU 仿真或远程模型测评。** CPU 原生产物 fixture 不代表真实 benchmark 成绩，历史审计也不是重新复现实验。验收索引见 [RoboCasa campaign 记录](../evidence/infra-robocasa-campaign-latest.json)；后续首错、连接和控制通信的独立验收见 [进度表](infra-improvement-progress.md)。存储准入、完整政策冻结与更广预检继续推进。
+**本阶段没有新运行 GPU 仿真或远程模型测评。** CPU 原生产物 fixture 不代表真实 benchmark 成绩，历史审计也不是重新复现实验。验收索引见 [RoboCasa campaign 记录](../evidence/infra-robocasa-campaign-latest.json)；后续首错、连接、控制通信、存储及政策冻结的独立验收见 [进度表](infra-improvement-progress.md)，更广预检继续推进。

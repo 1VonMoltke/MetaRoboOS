@@ -84,7 +84,7 @@ class CampaignTests(unittest.TestCase):
 
     def open_ledger(self):
         runner = self.runner()
-        manifest = {"api": "metaos.campaign-manifest/v1", "harness_fingerprint": "f" * 64, "plan": runner.plan()}
+        manifest = runner.manifest()
         return AttemptLedger(self.output, manifest, runner.plan()["cases"])
 
     def seed(self, phase):

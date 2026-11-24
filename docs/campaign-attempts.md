@@ -6,7 +6,7 @@
 
 新建 ledger 分配不可变 `run_id`，将实际工作区位置、manifest、manifest 内容 revision 和任务列表写入事务数据库。新运行拒绝覆盖已有目录；显式 `resume=True` 要求工作区、任务顺序和 manifest 完全相同。复制工作区后不能冒用原运行身份写入 summary。
 
-manifest 由调用方提供已核验的模型、ICL、包、镜像、代码及政策身份，只放公开配置和凭据环境变量名，不放凭据值。完整 manifest 收集和 revision 切换尚待实验政策模块接入。
+新运行使用 [冻结实验政策](experiment-policy.md) 的 v2 manifest 与 `experiment.json` 快照，固定 executor 身份、采样/重试及标准 CLI 提供的 Harness 包锁；RoboCasa provider 另收集原生模型、ICL、环境、镜像与政策身份。自定义 executor 负责自己的公开身份，凭据只经环境变量传递。政策改变须使用新 Bundle、新运行目录与新 revision，不原地切换旧账本。
 
 每条任务分配独立 `attempt_id` 和 ordinal，工作区固定为 `attempts/<attempt_id>/`。先提交执行意图，再由 executor 创建该目录和启动资源。phase 转换为：
 
@@ -57,7 +57,7 @@ ledger 独占文件锁贯穿调度生命周期；executor 应通过 `pass_fds=(l
 
 恢复评分发生在新任务 preflight 之前，因此 API 密钥缺失不会阻止继承已完成的原生结果。只有评分或分类错误、且清理确认后才能 finished；有评分不重试。重试上限按已持久化 ordinal 跨重启累计，每个任务最多 `1 + infra_retries` 次。没有资格或预算耗尽则 fail-fast，不跳过该任务继续跑。显式取消不属于自动 infra 重试；已取消且未判分的运行需保留证据，并按目标另建新运行。
 
-配置为 `count`（正整数或 `all`）、`selection`（`first`/`random`）、`selection_seed` 和 `infra_retries`（0..5，默认 0）。随机抽样固定 seed 并保留原面板相对执行顺序。manifest 冻结 executor 身份、全白名单哈希、选择、政策及已核验 Harness lock fingerprint；身份漂移拒绝续跑。完整模型/ICL/镜像身份的自动收集与政策 revision 切换仍待 P1 产品化。
+配置为 `count`（正整数或 `all`）、`selection`（`first`/`random`）、`selection_seed` 和 `infra_retries`（0..5，默认 0）。随机抽样固定 seed 并保留原面板相对执行顺序。manifest 冻结 executor 身份、全白名单哈希、选择、政策及已核验 Harness lock；身份漂移拒绝续跑。`manifest` 离线导出清单，`report` 按 revision 分组并披露跨运行重复采样，不合并异构成功率。见 [政策契约与边界](experiment-policy.md)。
 
 ## 独立 CLI
 

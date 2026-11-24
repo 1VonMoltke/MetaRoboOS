@@ -20,6 +20,12 @@ def main(argv=None):
     diagnostic = sub.add_parser("diagnose", help="Export safe, verified offline campaign evidence; no providers opened")
     diagnostic.add_argument("--campaign", type=Path, required=True)
     diagnostic.add_argument("--output", type=Path, required=True)
+    manifest = sub.add_parser('manifest', help='Export a verified local experiment manifest; no providers opened')
+    manifest.add_argument('--campaign', type=Path, required=True)
+    manifest.add_argument('--output', type=Path, required=True)
+    report = sub.add_parser('report', help='Report accepted scores separately by frozen revision')
+    report.add_argument('--campaign', type=Path, required=True, action='append')
+    report.add_argument('--output', type=Path, required=True)
     for command in ("plan", "build"):
         child = sub.add_parser(command, help="Resolve declarations without opening providers")
         child.add_argument("--spec", type=Path, required=True)
@@ -32,7 +38,11 @@ def main(argv=None):
             child.add_argument("--output", type=Path, required=True)
             child.add_argument("--resume", action="store_true")
     args = parser.parse_args(argv)
-    if args.command == "diagnose":
+    if args.command in {'manifest', 'report'}:
+        from .experiments import export_manifest, revision_report
+        result = (export_manifest(args.campaign, args.output) if args.command == 'manifest'
+            else revision_report(args.campaign, args.output))
+    elif args.command == "diagnose":
         from .diagnostics import export_campaign
         result = export_campaign(args.campaign, args.output)
     elif args.command in {"plan", "build"}:
@@ -51,7 +61,8 @@ def main(argv=None):
                 raise KeyboardInterrupt()
             previous = {sig: signal.signal(sig, interrupted) for sig in (signal.SIGTERM, signal.SIGINT)}
             try:
-                with Host(resolved, {"fingerprint": digest(expected), "run_dir": str(args.output.absolute())},
+                with Host(resolved, {"fingerprint": digest(expected), "harness_lock": expected,
+                          "run_dir": str(args.output.absolute())},
                           expected_lock=expected) as campaign:
                     from .campaign import CampaignAPI
                     if not isinstance(campaign, CampaignAPI):

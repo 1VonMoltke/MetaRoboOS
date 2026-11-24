@@ -23,12 +23,14 @@ from .evidence import durable, read, retained, sha, snapshot
 from .panel import load as load_panel
 from .resources import observe, process
 from .diagnostics import failure
+from .policy import collect as collect_policy, identify_agent
 
 
 CONFIG_SCHEMA = {"type": "object", "additionalProperties": False,
-    "required": ["template_bundle", "composer", "panel", "agent_config_sha256"], "properties": {
+    "required": ["template_bundle", "composer", "panel", "agent_config_sha256", "agent_policy"], "properties": {
         **{k: {"type": "string", "minLength": 1} for k in ("template_bundle", "composer", "panel")},
         "agent_config_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "agent_policy": {"type": "object"},
         "timeout_s": {"type": "integer", "minimum": 1, "maximum": 86400}}}
 
 
@@ -102,7 +104,9 @@ def inputs(config):
             raise ValueError("Connection differs from the native model or startup dependency")
         connections[alias] = {"config_fingerprint": digest(declaration),
             "model": declaration["model"], "endpoint": declaration["endpoint"]}
+    experiment = collect_policy(config, bundle, context_alias, revision, checksums)
     return {"bundle_fingerprint": bundle["fingerprint"], "inputs": {str(p): sha(p) for p in paths},
+        "experiment": experiment,
         "agent_config_sha256": config["agent_config_sha256"], "cases": cases,
         "device": device, "context_alias": context_alias, "icl_revision": revision, "connections": connections,
         "icl_checksums_sha256": checksums, "icl_case_map": index["case_map"], "policy": {
@@ -171,14 +175,9 @@ class LocalExecutor:
             raise ValueError("Prepare a new OS environment with lifecycle budgets")
         app = bundle["components"][bundle["application"]]
         source = bundle["components"][self.expected["context_alias"]]["paths"]["source"]["path"]
-        checked = subprocess.run([app["paths"]["python"]["path"], "-I", "-B", "-c",
-            "from metaos_robocasa_harness.agent_service import load_config;import sys,json;"
-            "c=load_config(sys.argv[1]);m=c.document.get('runtime',{}).get('llm',{});"
-            "print(json.dumps({'fingerprint':c.fingerprint,'model':m.get('model'),'endpoint':m.get('base_url','').rstrip('/')}))",
-            str(Path(source) / "agent.json")], env=local["environment"](), capture_output=True, text=True, timeout=120)
-        loaded = json.loads(checked.stdout) if checked.returncode == 0 else {}
-        if (loaded.get("fingerprint") != self.expected["agent_config_sha256"] or any(
-                loaded.get("model") != c["model"] or loaded.get("endpoint") != c["endpoint"]
+        loaded = identify_agent(app['paths']['python']['path'], Path(source) / 'agent.json', local['environment']())
+        if (loaded != self.expected['experiment']['agent'] or any(
+                loaded['model']['id'] != c["model"] or loaded['model']['endpoint'] != c["endpoint"]
                 for c in self.expected["connections"].values())):
             raise ValueError("Native Agent configuration identity differs")
 

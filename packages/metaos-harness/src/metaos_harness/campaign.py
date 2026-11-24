@@ -14,6 +14,7 @@ from .attempts import AttemptLedger
 from .campaign_contracts import (AttemptContext, AttemptObservation, CampaignAPI, CleanupEvidence,
     ExecutionError, ExecutorAPI, ScoreEvidence)
 from .graph import Descriptor, Provider, canonical, digest
+from .experiments import build_manifest
 
 
 CONFIG_SCHEMA = {"type": "object", "additionalProperties": False, "properties": {
@@ -156,15 +157,19 @@ class Campaign:
             self._observe(ledger, identifier, observation)
         return cancelled
 
-    def run(self, *, resume=False):
+    def manifest(self):
         plan = self.plan()
         fingerprint = self.runtime.get("fingerprint")
         if not isinstance(fingerprint, str) or not re.fullmatch(r"[a-f0-9]{64}", fingerprint):
             raise ValueError("Campaign execution requires the verified Harness lock fingerprint")
+        return build_manifest(plan, fingerprint, self.runtime.get("harness_lock"))
+
+    def run(self, *, resume=False):
+        manifest = self.manifest()
+        plan = manifest['plan']
         if not self.runtime.get("run_dir"):
             raise ValueError("Campaign execution requires its own output directory")
         output = Path(self.runtime["run_dir"]).absolute()
-        manifest = {"api": "metaos.campaign-manifest/v1", "harness_fingerprint": fingerprint, "plan": plan}
         with AttemptLedger(output, manifest, plan["cases"], resume=resume) as ledger:
             # Reconcile launched attempts before even testing new-run prerequisites:
             # a missing API key must not erase an already accepted native score.

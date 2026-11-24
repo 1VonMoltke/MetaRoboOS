@@ -74,6 +74,21 @@ class CampaignCLITests(unittest.TestCase):
         report = self.cli("run", "--bundle", self.bundle, "--output", self.output, expected=2)
         self.assertEqual((report["status"], report["scored"], len(report["attempts"])), ("blocked", 1, 1))
 
+    def test_cli_offline_manifest_and_revision_report_do_not_reopen_provider(self):
+        self.build(mode='failure', tasks=1)
+        self.cli('run', '--bundle', self.bundle, '--output', self.output)
+        self.sentinel.unlink()
+        exported, report = self.root / 'experiment-export.json', self.root / 'revision-report.json'
+        self.cli('manifest', '--campaign', self.output, '--output', exported)
+        self.cli('report', '--campaign', self.output, '--output', report)
+        self.assertFalse(self.sentinel.exists())
+        frozen = json.loads(exported.read_text())['manifest']['experiment']
+        self.assertEqual(frozen['harness']['coverage'], 'installed_distribution_bytes')
+        self.assertIn('lock', frozen['harness'])
+        result = json.loads(report.read_text())
+        self.assertEqual(result['groups'][0]['task_failure'], 1)
+        self.assertIsNone(result['combined_success_rate'])
+
     def test_killed_scheduler_cannot_race_its_live_owned_launcher(self):
         gate = self.root / "release-child"
         self.build(crash_scheduler=True, gate=str(gate), tasks=1)

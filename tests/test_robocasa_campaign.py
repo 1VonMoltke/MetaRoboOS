@@ -527,7 +527,12 @@ class ProviderTests(unittest.TestCase):
         write(self.bundle / "bundle.json", bundle)
         write(self.bundle / "system.lock.json", bundle["system_plan"]["lock"])
         self.config = {"template_bundle": str(self.bundle), "composer": str(self.composer),
-            "panel": str(self.panel), "agent_config_sha256": AGENT}
+            "panel": str(self.panel), "agent_config_sha256": AGENT,
+            "agent_policy": {"fingerprint": AGENT, "document_sha256": 'e' * 64,
+                "factory": 'robots.robocasa.model_eval_agent:make_agent', 'runtime_sha256': 'f' * 64,
+                'model': {'id': 'fixture', 'endpoint': 'http://127.0.0.1:1/v1',
+                    'configuration_sha256': 'a' * 64, 'weights_verified': False},
+                'tool_retries': 3, 'agent_limits': {'max_tokens': 32768}}}
 
     def spec(self):
         return {"api": "metaos.harness-spec/v1", "entrypoint": "campaign", "components": {

@@ -67,6 +67,7 @@ def export_campaign(root, output):
             if (metadata["workspace"] != str(root) or ledger.revision != digest(ledger.manifest)
                     or json.loads((root / "campaign.json").read_text()) != ledger.descriptor()):
                 raise ValueError("Campaign identity differs")
+            ledger.verify_experiment()
             ledger.verify_events()
             ledger.verify_evidence()
             rows = ledger.attempts()

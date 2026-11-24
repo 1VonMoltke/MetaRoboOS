@@ -60,6 +60,8 @@ DeviceAPI -> 原生仿真、技能执行进程 -> 原生评分与媒体
 
 ## 按问题继续阅读
 
+- 实验身份与异构分段：[冻结政策](../../../../docs/experiment-policy.md)、[实现](../../../../packages/metaos-harness/src/metaos_harness/experiments.py)。新事务化 campaign 保存 v2 manifest/experiment.json，标准 CLI 固定 Harness 包锁；RoboCasa 收集原生配置投影。不同 revision 单独报告，不代表远端权重或统计等价已证明。
+
 - 控制通信与慢遥测：[时限、观察状态与指标](../../../../docs/control-latency.md)。Manager 的 heartbeat/health 观察、Worker 租约与实际设备状态分别判断；辅助 events 日志不授权恢复动作，权威命令/epoch 仍同步提交。
 
 - 首错/资源关联：[公共诊断包](../../../../packages/metaos-diagnostics/src/metaos_diagnostics/__init__.py)、[诊断契约与离线导出](../../../../docs/diagnostic-evidence.md)。OS 与 Harness 均依赖该无第三方依赖包，仍保持 SDK/原生模型隔离。

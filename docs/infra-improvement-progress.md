@@ -12,7 +12,7 @@
 | P1-1 | 控制路径延迟与持续故障注入 | 核心实现与独立 Worker CPU 故障回归完成 | [控制通信契约](control-latency.md)、[验收索引](../evidence/infra-control-latest.json)；202 项回归及最终 6 项定向复核，日志/目录写入入口阻塞超过 TTL、周期丢回复、真实心跳/租约到期及精确到期边界 |
 | P1-2 | 声明式模型连接资源 | 核心实现、真实 OpenSSH/CPU 装配和实际 RoboCasa 模板派生验证完成 | [连接契约](model-connection.md)、[验收索引](../evidence/infra-connection-latest.json)；135 项回归、50 个进程身份确认退出、启动前 gate/清理审计；未新跑 GPU 仿真 |
 | P1-3 | 存储准入与指标 | 核心实现、CPU/真实 Docker/模板派生验证完成；实际测评数据盘低于水位，拒绝准入 | [存储契约](storage-admission.md)、[验收索引](../evidence/infra-storage-latest.json)；176 项回归、独立探测、双水位、限量日志和闭环产物归档；未新跑 GPU 仿真 |
-| P1-4 | 冻结实验政策 | 待实现 | 每次 attempt 固定模型/ICL/镜像/包/代码/重试/预算，变更产生 revision，分段披露 |
+| P1-4 | 冻结实验政策 | v2 清单、原生配置投影及离线分段报告已完成核心验证；未新跑 GPU 仿真 | [政策契约](experiment-policy.md)、[验收索引](../evidence/infra-policy-latest.json)；192 项回归、两个真实 CPU campaign、原生模板/配置校验、不同政策生成新 revision |
 | P2 | 预检、诊断导出、Skills | 已有离线安全导出及诊断契约指导；完整预检与资源探针待完善 | 可复用 CLI、安全诊断包、运行身份与证据索引、开发指导 |
 
 ## 开发与证据规则
@@ -66,6 +66,16 @@ composer 将 stdout/stderr 排空与磁盘 writer 分开，使用有界队列和
 
 水位与配额是定期采样，不是文件系统硬配额或容量预留；操作系统不可中断 I/O 仍无法承诺有界退出。开发目录与新证据位于 `/data2`，`/data3` 继续只保存项目源码及已有实验，不自动删除历史产物。
 
-## 下一阶段：P1-4
+## 已交付：P1-4
 
-继续冻结实验政策：每个 attempt 固定模型、ICL、镜像、包、代码、重试与预算，改变必须产生新 revision 并在报告披露。完整 P2 预检、资源探针与 Skills 工作流继续保留。CPU 和历史证据核验不能替代新事务化 RoboCasa executor 的实际 GPU episode。
+新 campaign 使用 v2 manifest 和独立 `experiment.json`，固定有序采样、infra 重试、executor 身份及标准 CLI 已验证的完整 Harness 包锁。SQLite 任务表、快照、事件中的 attempt revision 和保留证据均校验；配置或实现改变要求新 Bundle、新运行目录与新 revision，旧运行不能原地换政策。库调用者未提供完整 Harness lock 时明示 fingerprint_only，自定义 executor 的领域身份仍由 provider 负责，不将通用机制冒充任意 benchmark 的完整身份采集。
+
+RoboCasa 构建辅助入口在原生解释器加载继承后的 AgentConfig，仅提取公开模型/端点、工具纠错次数、Agent 预算及配置哈希，连同 ICL、固定镜像、OS/Python 包字节、资产和 composer 身份进入清单。preflight 再核对实际解析结果；实际模板确认 tool_retries=3，伪造为 4 会拒绝。模型权重身份不具备远端证明，记录 weights_verified=false；未配置默认值由已锁代码约束，不猜测数值。
+
+离线 manifest/report 不打开 provider，不恢复或操作资源，取得既有锁并验证账本与证据；活动运行拒绝。report 按完整 revision 分组、保留全部已接受 episode、披露重复采样和清理限制，不挑最好结果、不输出跨 revision 合并成功率；旧清单明确标为 legacy_opaque。清单和报告含公开配置/本机路径，属于本地私有产物，对外仍用 diagnose 安全投影。
+
+11 组共 192 项最终回归通过，无跳过。两个额外独立 CPU campaign 经真实 composer→Manager/Worker 完成 normal/cancel/expire 动作与清理，resume 未重放；仅调整 infra 重试上限即生成不同 revision，报告分开列示。实际 RoboCasa 模板在新 OS 环境完成 build/verify、原生配置解析、政策不一致拒绝及离线任务派生；缺凭据运行均为零 attempt，两个政策的快照和分段报告核验通过，没有 GPU 或远程推理。两发行包源码/wheel/wheelhouse/安装内容一致，前序阶段证据及 wheel 保持不变；本次记录进程身份均确认退出，数量见索引。首次回归后增加任务表与冻结采样一致性检查，最终完整回归及模板派生重新执行，先前记录另存。
+
+## 下一阶段：P2
+
+完善统一预检、资源探针与 Skills 工作流。CPU 和历史证据核验仍不能替代新事务化 RoboCasa executor 的实际 GPU episode；历史 Docker 数据盘低于存储准入水位，保留该条件，不降低政策或自动删除历史产物。

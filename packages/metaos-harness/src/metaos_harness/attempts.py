@@ -53,10 +53,14 @@ class AttemptLedger:
         self.root = Path(root).resolve()
         self.db = self.lock = None
         manifest, cases = json.loads(canonical(manifest)), json.loads(canonical(cases))
+        from .experiments import validate_manifest
+        validate_manifest(manifest)
         if not cases or not isinstance(cases, list) or any(not isinstance(c, dict) for c in cases):
             raise ValueError("Campaign cases must be a nonempty list of task identities")
         if len({digest(case) for case in cases}) != len(cases):
             raise ValueError("Campaign has duplicate task identities")
+        if manifest.get('api') == 'metaos.campaign-manifest/v2' and manifest['plan']['cases'] != cases:
+            raise ValueError('Campaign cases differ from the frozen experiment')
         if resume:
             if not self.root.is_dir():
                 raise FileNotFoundError("No campaign to resume")
@@ -100,6 +104,10 @@ class AttemptLedger:
                 self.run_id, self.manifest, self.revision = uuid.uuid4().hex, manifest, digest(manifest)
                 self._initialize(cases)
                 _atomic(self.root / "campaign.json", self.descriptor())
+                if self.manifest.get('api') == 'metaos.campaign-manifest/v2':
+                    from .experiments import experiment_record
+                    _atomic(self.root / 'experiment.json', experiment_record(self))
+            self.verify_experiment()
         except BaseException:
             self.close()
             raise
@@ -107,6 +115,18 @@ class AttemptLedger:
     def descriptor(self):
         return {"api": "metaos.attempt-ledger/v1", "run_id": self.run_id,
             "workspace": str(self.root), "revision": self.revision, "manifest": json.loads(canonical(self.manifest))}
+
+    def verify_experiment(self):
+        from .experiments import validate_manifest, experiment_record
+        validate_manifest(self.manifest)
+        if self.manifest.get('api') == 'metaos.campaign-manifest/v2':
+            cases = self.cases()
+            if ([c['task'] for c in cases] != self.manifest['plan']['cases']
+                    or any(c['case_id'] != digest(c['task']) or c['position'] != i for i, c in enumerate(cases))):
+                raise ValueError('Campaign task table differs from the frozen experiment')
+            path = self.root / 'experiment.json'
+            if path.is_symlink() or json.loads(path.read_text()) != experiment_record(self):
+                raise ValueError('Frozen experiment snapshot differs from the ledger')
 
     def _initialize(self, cases):
         self.db.executescript("""
@@ -157,7 +177,7 @@ class AttemptLedger:
                 raise ValueError("Attempt event chain is inconsistent")
             identifier, kind = row["attempt_id"], row["event"]
             if kind == "planned":
-                if identifier in projected:
+                if identifier in projected or row['revision'] != self.revision:
                     raise ValueError("Attempt has duplicate allocation events")
                 projected[identifier] = {"id": identifier, "case_id": row["case_id"], "ordinal": row["ordinal"],
                     "phase": "planned", "revision": row["revision"], "score": None, "cleanup": "unknown", "cleanup_evidence": None,
@@ -238,6 +258,7 @@ class AttemptLedger:
         return [self.get(row[0]) for row in self.db.execute("SELECT id FROM attempts ORDER BY rowid")]
 
     def new_attempt(self, case_id):
+        self.verify_experiment()
         with self.transaction():
             if not self.db.execute("SELECT 1 FROM cases WHERE id=?", (case_id,)).fetchone():
                 raise ValueError("Task does not belong to this campaign")
@@ -411,6 +432,7 @@ class AttemptLedger:
         return self.get(attempt_id)
 
     def summary(self, *, status=None):
+        self.verify_experiment()
         if status is not None and status not in {"running", "blocked", "completed", "failed", "cancelled", "preflight_failed"}:
             raise ValueError("Unknown campaign status")
         self.verify_evidence()
