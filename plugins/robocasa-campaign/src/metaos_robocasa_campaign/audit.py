@@ -1,4 +1,6 @@
 """Read-only native RoboCasa score validation, independent of cleanup success."""
+import json
+import math
 from pathlib import Path
 from .evidence import read, retained, sha
 
@@ -10,6 +12,38 @@ class ScoreAuditError(ValueError):
 def require(condition, code):
     if not condition:
         raise ScoreAuditError(code)
+
+
+def audit_probe_stop(directory, score_report, probe_spec):
+    path = retained(directory, "rollout-probe-stop.json")
+    stop = read(path)
+    score = read(retained(directory, "native/score.json"))
+    result = read(retained(directory, "result.json"))
+    logit, threshold = stop["failure_logit"], stop["threshold_logit"]
+    require(probe_spec is not None and stop["api"] == "metaos.robocasa-probe-stop/v1"
+            and stop["episode_id"] == result["episode_id"] and stop["reason"] == "probe_abort"
+            and stop["mode"] == "early-stop" and stop["would_stop"] is True
+            and type(stop["step"]) is int and 2 <= stop["step"] == score["actions"]
+            and score["termination_reason"] == "policy_stop"
+            and all(type(x) in (int, float) and math.isfinite(x) for x in (logit, threshold))
+            and logit > threshold, "probe_stop_evidence_invalid")
+    events_path = retained(directory, "gateway-commands.jsonl")
+    submitted = confirmed = False
+    with events_path.open() as stream:
+        for line in stream:
+            event = json.loads(line)
+            if event.get("episode_id") != stop["episode_id"]:
+                continue
+            if event["event"] == "command_submit":
+                command = event["request"]
+                if command["command_id"] == stop["command_id"]:
+                    submitted = (command["capability"] == "simulation.end_episode/v1"
+                                 and command["arguments"].get("reason") == "probe_abort")
+            elif event["event"] == "command_result" and event["command_id"] == stop["command_id"]:
+                confirmed = submitted and event["status"] == "succeeded"
+    require(confirmed, "probe_stop_command_unconfirmed")
+    return {**score_report, "probe_stop": stop, "files": {**score_report["files"],
+        "rollout-probe-stop.json": sha(path), "gateway-commands.jsonl": sha(events_path)}}
 
 
 def audit_score(directory, task, *, image, agent_sha256, icl):

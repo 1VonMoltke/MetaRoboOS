@@ -1,0 +1,10 @@
+api: metaos.harness-spec/v1
+name: robocasa-rollout-probe
+entrypoint: probe
+components:
+  probe:
+    component: rollout_probe.robocasa_gru
+    version: "==0.1.0"
+    config:
+      mode: observe
+      model: commands_feedback

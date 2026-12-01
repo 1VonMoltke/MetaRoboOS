@@ -21,6 +21,7 @@ def main():
     parser.add_argument("--baseline", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--icl", type=Path, required=True)
+    parser.add_argument("--with-rollout-probe", action="store_true")
     parser.add_argument("--evidence", type=Path, default=Path(__file__).absolute().parents[1] / "evidence/p1p2-latest.json")
     args = parser.parse_args()
     project = Path(__file__).absolute().parents[1]
@@ -43,13 +44,22 @@ def main():
 
     wheels = output / "wheels"
     wheels.mkdir()
-    for kind in ("device", "harness"):
+    kinds = ["device", "harness"]
+    common = ["metaos-diagnostics", "metaos-contracts", "metaos-runtime"]
+    if args.with_rollout_probe:
+        kinds.append("rollout-probe")
+        common.append("metaos-harness")
+    run("build-runtime-packages", [sys.executable, "-I", "-B", "-m", "pip", "--isolated",
+        "wheel", "--no-index", "--no-deps", "--no-build-isolation", "--wheel-dir", wheels,
+        *(project / "packages" / name for name in common)])
+    for kind in kinds:
         run("build-" + kind, [sys.executable, "-I", "-B", "-m", "pip", "--isolated", "wheel", "--no-index", "--no-deps", "--no-build-isolation",
             "--wheel-dir", wheels, project / ("plugins/robocasa-" + kind)])
     source_hashes = {}
-    for kind in ("device", "harness"):
+    for kind in kinds:
         package = project / ("plugins/robocasa-" + kind)
-        for path in [package / "pyproject.toml", *sorted((package / "src").rglob("*.py"))]:
+        for path in [package / "pyproject.toml", *sorted((package / "src").rglob("*.py")),
+                     *sorted((package / "src").rglob("*.npz"))]:
             source_hashes[str(path.relative_to(project))] = sha(path)
     deployments = {}
     for role, baseline, requirement in (
@@ -71,6 +81,8 @@ def main():
             requirements = ["metaos-runtime==0.2.0", requirement]
         else:
             requirements = [requirement]
+            if args.with_rollout_probe:
+                requirements.append("metaos-robocasa-rollout-probe==0.1.0")
         resolution = output / (role + "-resolution.json")
         run(role + "-resolve", [sys.executable, "-I", "-B", "-m", "pip", "--isolated", "install", "--dry-run", "--ignore-installed",
             "--no-index", "--find-links", wheelhouse, "--report", resolution, *requirements])

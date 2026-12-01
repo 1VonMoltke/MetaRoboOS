@@ -9,6 +9,7 @@ import sys
 import time
 import uuid
 import traceback
+from contextlib import ExitStack
 from urllib.error import URLError
 from pathlib import Path
 
@@ -16,7 +17,8 @@ from metaos_contracts import SystemError
 from metaos_diagnostics import append_error, from_exception, project_error, scope
 from metaos_runtime.client import Client, LeaseKeeper, OutcomeUnknown
 from roborsi.evaluation.media import CaseMediaChannel
-from roborsi.evaluation.messages import ArtifactInfo, NativeResult, StartResult, StepResult, Task
+from roborsi.evaluation.messages import ArtifactInfo, EpisodeStop, NativeResult, StartResult, StepResult, Task
+from roborsi.evaluation.result import write_json_atomic
 
 
 HARNESS_COMPATIBILITY = {'protocol': 'robocasa-harness-vla-v1',
@@ -26,7 +28,7 @@ HARNESS_COMPATIBILITY = {'protocol': 'robocasa-harness-vla-v1',
 class GatewayAdapter:
     """CaseRunner-compatible adapter with no native write endpoint or mount."""
 
-    def __init__(self, client, resource, *, evidence=None, lease_ttl_s=10.):
+    def __init__(self, client, resource, *, evidence=None, lease_ttl_s=10., probe=None):
         self.client, self.resource = client, resource
         self.evidence = Path(evidence) if evidence else None
         self.lease_ttl_s = lease_ttl_s
@@ -36,6 +38,7 @@ class GatewayAdapter:
         self.downloads = {}
         self.downloads_complete = False
         self.ended = False
+        self.probe = probe
 
     def tasks(self, **kwargs):
         row = next(x for x in self.client.resources() if x["resource_id"] == self.resource)
@@ -131,12 +134,41 @@ class GatewayAdapter:
             "seed": task.seed, "episode_id": episode_id}, timeout_s))
         if reply.task != task or reply.observation.episode_id != episode_id:
             raise ValueError("Native reset identity differs")
+        if self.probe is not None:
+            self.probe.reset(reply.observation.data)
         return reply
 
     def step(self, action, *, timeout_s):
+        started = time.monotonic() if self.probe is not None else None
         self._identity(action)
-        return StepResult.from_dict(self._execute("simulation.robocasa_action/v1", {"episode_id": self.episode_id,
+        reply = StepResult.from_dict(self._execute("simulation.robocasa_action/v1", {"episode_id": self.episode_id,
             "action": action.data}, timeout_s))
+        if self.probe is None or reply.terminated or reply.truncated or action.data.get("primitive") == "finish":
+            return reply
+        elapsed = time.monotonic() - started
+        step = reply.observation.step_index
+        try:
+            decision = self.probe.step(action.data, reply.observation.data, step=step, elapsed_s=elapsed)
+        except Exception as exc:
+            self._event("rollout_probe_disabled", reason=type(exc).__name__, step=step)
+            self.probe = None
+            return reply
+        if decision is None:
+            self._event("rollout_probe_unavailable", step=step, reason="missing_initial_state")
+            self.probe = None
+            return reply
+        self._event("rollout_probe_prediction", **decision)
+        if decision["mode"] != "early-stop" or not decision["would_stop"]:
+            return reply
+        stop = EpisodeStop(benchmark=action.benchmark, episode_id=self.episode_id, step_index=step,
+            reason="probe_abort")
+        terminal = self.stop(stop, timeout_s=max(.001, timeout_s - (time.monotonic() - started)))
+        if not terminal.truncated or terminal.termination_reason != "policy_stop":
+            raise ValueError("Native simulator did not confirm a probe stop")
+        write_json_atomic(self.evidence.parent / "rollout-probe-stop.json", {
+            "api": "metaos.robocasa-probe-stop/v1", "episode_id": self.episode_id,
+            "command_id": self.command_ids[-1], "reason": "probe_abort", **decision})
+        return terminal
 
     def query(self, request, *, timeout_s):
         self._identity(request)
@@ -239,6 +271,7 @@ def main(argv=None):
     parser.add_argument("--episode-id", default="episode-" + uuid.uuid4().hex[:12])
     parser.add_argument("--case-timeout", type=float, default=14400.)
     parser.add_argument("--operation-timeout", type=float, default=3590.)
+    parser.add_argument("--rollout-probe-spec", type=Path, help="Optional RoboCasa rollout probe HarnessSpec")
     args = parser.parse_args(argv)
     if args.agent_python and not args.agent_config:
         parser.error("--agent-python requires --agent-config")
@@ -248,6 +281,10 @@ def main(argv=None):
         parser.error("Timeouts must be finite and positive")
     if args.seed < 1:
         parser.error("Target50 evaluation seeds start at 1; seed 0 is reserved for ICL")
+    resolved_probe = None
+    if args.rollout_probe_spec is not None:
+        from .rollout_probe import open_probe, probe_plan
+        resolved_probe = probe_plan(args.rollout_probe_spec)
     from roborsi.evaluation.deadline import CaseDeadline
     from roborsi.evaluation.http_agent import HttpAgentLauncher
     from roborsi.evaluation.messages import EvaluationResult, Provenance, ServiceError
@@ -266,7 +303,10 @@ def main(argv=None):
     process, identity = None, None
     deadline = CaseDeadline(args.case_timeout)
     runner_started = False
+    components = ExitStack()
     try:
+        if resolved_probe is not None:
+            adapter.probe = components.enter_context(open_probe(resolved_probe))
         endpoint = args.agent_url
         if args.agent_python:
             from metaos_runtime.process import process_identity
@@ -305,13 +345,16 @@ def main(argv=None):
         try:
             adapter.close()
         finally:
-            if process is not None:
-                from metaos_runtime.process import terminate
-                outcome = terminate(identity, 5.)
-                process.wait(5)
-                if process.stdin is not None:
-                    process.stdin.close()
-                (directory / "agent-process.json").write_text(json.dumps({"identity": identity, "exit_code": process.returncode, **outcome}))
+            try:
+                if process is not None:
+                    from metaos_runtime.process import terminate
+                    outcome = terminate(identity, 5.)
+                    process.wait(5)
+                    if process.stdin is not None:
+                        process.stdin.close()
+                    (directory / "agent-process.json").write_text(json.dumps({"identity": identity, "exit_code": process.returncode, **outcome}))
+            finally:
+                components.close()
     print(json.dumps(result.as_dict(), indent=2))
     return 0 if result.status in {"success", "task_failure"} else 1
 

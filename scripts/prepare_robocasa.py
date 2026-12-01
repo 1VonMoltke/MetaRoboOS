@@ -6,11 +6,13 @@ import json
 import re
 import runpy
 import shutil
+import subprocess
 from pathlib import Path
 from urllib.parse import urlsplit
 
 
-def prepare(installation, resources, image, model, base_url, task_id="OpenDrawer", seed=1, gpu=0, docker_host=None):
+def prepare(installation, resources, image, model, base_url, task_id="OpenDrawer", seed=1, gpu=0, docker_host=None,
+            rollout_probe_spec=None):
     project = Path(__file__).absolute().parents[1]
     local = runpy.run_path(str(project / "scripts/metaos_local.py"))
     read, write = local["read"], local["write"]
@@ -22,6 +24,12 @@ def prepare(installation, resources, image, model, base_url, task_id="OpenDrawer
     if docker_host and not docker_host.startswith("unix:///"):
         raise ValueError("Only local Unix Docker transports are supported")
     installed = read(installation)
+    harness_python = installed["deployments"]["harness"]["python"]
+    if rollout_probe_spec is not None:
+        check = subprocess.run([harness_python, "-I", "-B", "-m", "metaos_robocasa_harness.rollout_probe",
+            str(rollout_probe_spec.absolute()), "--plan-only"], capture_output=True, text=True, timeout=60)
+        if check.returncode:
+            raise ValueError("Rollout probe plan rejected: " + (check.stderr or check.stdout).strip())
     assets = Path(installed["assets"])
     inventory = read(Path(installed["output"]) / "asset-inventory.json")
     if local["sha"](Path(installed["output"]) / "asset-inventory.json") != installed["asset_inventory_sha256"]:
@@ -63,11 +71,20 @@ def prepare(installation, resources, image, model, base_url, task_id="OpenDrawer
         "paths": {"python": item(installed["deployments"]["os"]["python"], "python"), "spec": item("system.json", "file"), "root": item(".", "directory")}})
     write(resources / "context/resource.json", {"api": local["RESOURCE_API"], "kind": "asset", "provides": ["robocasa.context/v1"],
         "paths": {"source": item("source", "tree")}, "outputs": {"config": "{self.paths.source}/agent.json", "task": "{self.paths.source}/task.json"}})
-    write(resources / "robocasa-harness/resource.json", {"api": local["RESOURCE_API"], "kind": "application",
+    launcher_name = "local_robocasa_probe_agent.py" if rollout_probe_spec else "local_robocasa_agent.py"
+    launcher = resources / "robocasa-harness" / launcher_name
+    shutil.copyfile(project / "scripts" / launcher_name, launcher)
+    application = {"api": local["RESOURCE_API"], "kind": "application",
         "requires": {"system": "metaos.system/v1", "context": "robocasa.context/v1"}, "env": ["OPENAI_API_KEY"],
-        "paths": {"python": item(installed["deployments"]["harness"]["python"], "python"), "launcher": item(project / "scripts/local_robocasa_agent.py", "file")},
+        "paths": {"python": item(harness_python, "python"), "launcher": item(launcher.name, "file")},
         "command": ["{self.paths.python}", "-I", "-B", "{self.paths.launcher}", "--endpoint", "{system.endpoint}", "--credentials", "{run.credentials}",
-            "--task", "{context.outputs.task}", "--agent-config", "{context.outputs.config}", "--store", "{run.store}"]})
+            "--task", "{context.outputs.task}", "--agent-config", "{context.outputs.config}", "--store", "{run.store}"]}
+    if rollout_probe_spec is not None:
+        declaration = resources / "robocasa-harness" / "rollout-probe.yaml"
+        shutil.copyfile(rollout_probe_spec, declaration)
+        application["paths"]["rollout_probe_spec"] = item(declaration.name, "file")
+        application["command"] += ["--rollout-probe-spec", "{self.paths.rollout_probe_spec}"]
+    write(resources / "robocasa-harness/resource.json", application)
     write(resources / "robocasa.json", {"api": local["SPEC_API"], "components": {"system": {"resource": "robocasa"},
         "context": {"resource": "context"}, "harness": {"resource": "robocasa-harness", "bindings": {"system": "system", "context": "context"}}}})
     return {"status": "prepared", "resources": str(resources), "spec": str(resources / "robocasa.json"), "task_id": task_id, "seed": seed,
@@ -86,11 +103,13 @@ def main():
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--gpu", type=int, default=0)
     parser.add_argument("--docker-host")
+    parser.add_argument("--rollout-probe-spec", type=Path)
     args = parser.parse_args()
     try:
-        print(json.dumps(prepare(args.installation, args.resources, args.image, args.model, args.base_url, args.task_id, args.seed, args.gpu, args.docker_host), indent=2))
+        print(json.dumps(prepare(args.installation, args.resources, args.image, args.model, args.base_url,
+            args.task_id, args.seed, args.gpu, args.docker_host, args.rollout_probe_spec), indent=2))
         return 0
-    except (OSError, ValueError, KeyError) as exc:
+    except (OSError, ValueError, KeyError, subprocess.TimeoutExpired) as exc:
         print(json.dumps({"status": "rejected", "error": str(exc)}))
         return 2
 

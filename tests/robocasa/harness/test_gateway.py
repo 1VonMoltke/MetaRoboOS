@@ -341,6 +341,58 @@ class HarnessTests(unittest.TestCase):
         self.adapter.close()
         self.assertFalse(any(row["capability"] == "simulation.cancel_episode/v1" for row in self.client.submissions))
 
+    def test_optional_probe_stops_through_native_runner_only_in_early_stop_mode(self):
+        from metaos_robocasa_rollout_probe import provider
+
+        class ToolAgent(FixtureAgent):
+            def act(self, observation, *, timeout_s):
+                primitive = "finish" if observation.step_index == 2 else "move_delta"
+                return Action(benchmark=observation.benchmark, episode_id=observation.episode_id,
+                    step_index=observation.step_index, data={"primitive": primitive, "dxyz": [0., 0., .01]})
+
+        class LiveClient(FixtureClient):
+            def _observation(self, step):
+                payload = super()._observation(step)
+                data = {"state": {"robot0_eef_pos": [0., 0., .01 * step],
+                    "robot0_gripper_qpos": [0., 0.], "robot0_eef_quat": [1., 0., 0., 0.]}}
+                self.observation = self.observation.model_copy(update={"data": data})
+                return {**payload, "data": data}
+
+            def submit(self, request):
+                capability = request["capability"]
+                if capability != "simulation.robocasa_action/v1":
+                    return super().submit(request)
+                self.submissions.append(request)
+                primitive = request["arguments"]["action"]["primitive"]
+                self.ended = primitive == "finish"
+                reply = {"observation": self._observation(self.observation.step_index + 1),
+                    "terminated": self.ended, "truncated": False,
+                    "termination_reason": "agent_finish" if self.ended else None}
+                self.results[request["command_id"]] = {"status": "succeeded", "result": {"state": {
+                    "data": {"ended": self.ended, "last_reply": {"payload": reply}}}}}
+
+        task = TASK.model_copy(update={"max_steps": 3})
+        for mode in ("observe", "early-stop"):
+            with self.subTest(mode=mode), patch(__name__ + ".TASK", task):
+                root = self.root / mode
+                store = ResultStore(root)
+                provenance = Provenance(agent_version="contract-fixture")
+                directory = store.claim("run", "case", task, provenance, episode_id="episode")
+                component = provider()
+                probe = component.open(component.prepare(component.plan(
+                    {"mode": mode, "threshold_logit": -100.})), {}, {})
+                client = LiveClient(root)
+                adapter = GatewayAdapter(client, RESOURCE, evidence=directory / "gateway-commands.jsonl", probe=probe)
+                result = CaseRunner(store).run("run", "case", "episode", task, provenance, ToolAgent(), adapter,
+                    timeout_s=5., preclaimed=True, media_channel=CaseMediaChannel(directory / "media"))
+                self.assertEqual(result.status, "task_failure")
+                capabilities = [row["capability"] for row in client.submissions]
+                last_tool = "simulation.end_episode/v1" if mode == "early-stop" else "simulation.robocasa_action/v1"
+                self.assertEqual(capabilities, ["simulation.reset/v1", "simulation.robocasa_action/v1",
+                    "simulation.robocasa_action/v1", last_tool, "simulation.finish/v1"])
+                self.assertEqual(client.releases, 1)
+                self.assertEqual((directory / "rollout-probe-stop.json").exists(), mode == "early-stop")
+
     def test_native_query_is_explicitly_unsupported(self):
         self.adapter.start(TASK, "episode", timeout_s=5.)
         with self.assertRaises(ValueError):

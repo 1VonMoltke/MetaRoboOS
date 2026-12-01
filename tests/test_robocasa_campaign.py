@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from metaos_harness.campaign_contracts import AttemptContext
 from metaos_harness.graph import digest
-from metaos_robocasa_campaign.audit import audit_score
+from metaos_robocasa_campaign.audit import audit_probe_stop, audit_score
 from metaos_robocasa_campaign.evidence import read, sha, snapshot
 from metaos_robocasa_campaign.executor import LocalExecutor, inputs, provider
 from metaos_robocasa_campaign.panel import validate
@@ -277,6 +277,40 @@ class ExecutorRecoveryTests(unittest.TestCase):
         before = result.score.path.read_bytes()
         self.executor.reconcile(self.context)
         self.assertEqual(result.score.path.read_bytes(), before)
+
+    def test_confirmed_probe_stop_is_audited_without_entering_native_score(self):
+        self.setup_episode()
+        case = self.root / "run/results/fixture/single-task"
+        score_path = case / "native/score.json"
+        write(score_path, {**read(score_path), "termination_reason": "policy_stop", "actions": 2})
+        result_path = case / "result.json"
+        result = read(result_path)
+        result["native_score_sha256"] = sha(score_path)
+        for artifact in result["benchmark_artifacts"]:
+            if artifact["ref"] == "native/score.json":
+                artifact.update(sha256=sha(score_path), size_bytes=score_path.stat().st_size)
+        write(result_path, result)
+        probe = {"api": "metaos.robocasa-probe-stop/v1", "episode_id": "fixture-episode",
+            "command_id": "probe-command", "reason": "probe_abort", "mode": "early-stop",
+            "would_stop": True, "step": 2, "failure_logit": 3., "threshold_logit": 2.}
+        write(case / "rollout-probe-stop.json", probe)
+        submit = {"event": "command_submit", "episode_id": probe["episode_id"], "request": {
+            "command_id": probe["command_id"], "capability": "simulation.end_episode/v1",
+            "arguments": {"reason": "probe_abort"}, "resource_id": "fixture/simulation",
+            "lease_id": "fixture-lease", "control_epoch": 1}}
+        ack = {"event": "command_result", "episode_id": probe["episode_id"],
+            "command_id": probe["command_id"], "status": "succeeded"}
+        gateway = case / "gateway-commands.jsonl"
+        gateway.write_text(json.dumps(submit) + "\n" + json.dumps(ack) + "\n")
+        self.executor.expected["rollout_probe_spec"] = str(self.root / "probe.yaml")
+        observation = self.executor.reconcile(self.context)
+        self.assertIsNone(observation.score)
+        self.assertTrue(observation.cleanup.confirmed)
+        self.assertEqual(observation.error.code, "probe_abort")
+        self.assertEqual(read(observation.error.evidence_path)["probe_stop"], probe)
+        gateway.write_text(json.dumps(submit) + "\n")
+        with self.assertRaisesRegex(ValueError, "probe_stop_command_unconfirmed"):
+            audit_probe_stop(case, {}, self.executor.expected["rollout_probe_spec"])
 
     def test_native_first_error_and_independent_cleanup_error_survive_reconciliation(self):
         from metaos_diagnostics import append_error, error

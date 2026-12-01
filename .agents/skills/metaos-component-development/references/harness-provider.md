@@ -4,6 +4,8 @@
 
 `preflight(output)` 接收新 provider 证据目录，可返回 `PreflightEvidence`，或抛出携带该证据的 `PreflightFailure`；固定运行前条件与明确 deferred 项，不启动 episode。自有探针继承 `metaos_harness.preflight.inherited_lock()`，取消前清理；强杀/未知身份不算确认释放。通用入口对文件做快照并入事务链，详见 [预检契约](../../../../docs/preflight.md)。
 
+事务化 executor 可以通过 `execution_scope()` 核对和清理跨 attempt 的资源，例如 RoboCasa 的常驻 RLDX-1。实际资源由该 executor 在运行预检通过后按需启动。[运行契约](../../../../docs/campaign-attempts.md)
+
 ## 接口与约束
 
 依据 [graph.py](../../../../packages/metaos-harness/src/metaos_harness/graph.py) 和 [现有 providers](../../../../plugins/roborsi-components/src/metaos_roborsi/providers.py)：

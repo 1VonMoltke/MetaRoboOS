@@ -2,6 +2,8 @@
 
 更新日期：2026-11-06。状态：**插件、独立安装、本地装配和协议验证已完成；未运行真实仿真任务或模型推理**。证据见 [robocasa-latest.json](../evidence/robocasa-latest.json)。
 
+可通过独立 HarnessSpec 加载 GRU 预测组件，选择记录失败风险或触发早停。[RoboCasa rollout 组件](robocasa-rollout-probe.md)
+
 ## 接入内容
 
 - `plugins/robocasa-device/`：`metaos-robocasa-device==0.1.0`，通过 `roborsi.components` 注册 `environment.robocasa_device`。安装 wheel 后由现有 Registry 发现，不修改通用 runtime 的环境名称列表。负责自有 Docker 容器、reset/action/stop/finish/cancel、产物与清理。

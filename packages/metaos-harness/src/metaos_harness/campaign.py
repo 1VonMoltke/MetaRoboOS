@@ -5,11 +5,12 @@ module owns durable intent, retry policy and the score/cleanup barrier. Neither
 opening the component nor planning it launches an episode.
 """
 import json
+from contextlib import ExitStack
 from pathlib import Path
 import random
 import re
 
-from .attempts import AttemptLedger
+from .attempts import AttemptLedger, probe_aborted
 from .campaign_contracts import (AttemptContext, AttemptObservation, CampaignAPI, CleanupEvidence,
     ExecutionError, ExecutorAPI, ScoreEvidence)
 from .graph import Descriptor, Provider, canonical, digest
@@ -169,7 +170,7 @@ class Campaign:
         if not self.runtime.get("run_dir"):
             raise ValueError("Campaign execution requires its own output directory")
         output = Path(self.runtime["run_dir"]).absolute()
-        with AttemptLedger(output, manifest, plan["cases"], resume=resume) as ledger:
+        with AttemptLedger(output, manifest, plan["cases"], resume=resume) as ledger, ExitStack() as runtime:
             # Reconcile launched attempts before even testing new-run prerequisites:
             # a missing API key must not erase an already accepted native score.
             for row in ledger.attempts():
@@ -177,8 +178,12 @@ class Campaign:
                     self._reconcile(ledger, row["id"])
                     if ledger.get(row["id"])["phase"] != "finished":
                         return ledger.summary(status="blocked")
-            if all(any(a["case_id"] == c["case_id"] and a["score"] is not None
-                       for a in ledger.attempts()) for c in ledger.cases()):
+            execution_scope = getattr(self.executor, "execution_scope", None)
+            if execution_scope is not None:
+                runtime.enter_context(execution_scope())
+            completed = {a["case_id"] for a in ledger.attempts()
+                         if a["score"] is not None or probe_aborted(a)}
+            if all(c["case_id"] in completed for c in ledger.cases()):
                 return ledger.summary(status="completed")
             if any(r.get('cleanup_confirmed') is False for r in ledger._preflight_records()):
                 return ledger.summary(status='blocked')
@@ -190,7 +195,7 @@ class Campaign:
             for case in ledger.cases():
                 while True:
                     attempts = [a for a in ledger.attempts() if a["case_id"] == case["case_id"]]
-                    if any(a["score"] is not None for a in attempts):
+                    if any(a["score"] is not None or probe_aborted(a) for a in attempts):
                         break
                     previous = attempts[-1] if attempts else None
                     if previous and previous["phase"] == "finished":
@@ -204,6 +209,7 @@ class Campaign:
                         return ledger.summary(status="cancelled")
                     if ledger.get(attempt["id"])["phase"] != "finished":
                         return ledger.summary(status="blocked")
+            runtime.close()
             return ledger.summary(status="completed")
 
     def preflight(self):

@@ -1,5 +1,6 @@
 """Compose one isolated RoboCasa episode per transactional attempt."""
 import ast
+from contextlib import ExitStack, contextmanager
 import errno
 import json
 import os
@@ -17,11 +18,13 @@ from metaos_harness.graph import Descriptor, Provider, canonical, digest
 from metaos_runtime.process import process_identity
 from metaos_diagnostics import CONTEXT_ENV, error as diagnostic_error, from_exception, project_error
 
-from .audit import audit_score
+from .audit import audit_probe_stop, audit_score
 from .evidence import durable, read, retained, sha, snapshot
 from .panel import load as load_panel
 from .resources import observe, process
+from .resident_vla import run_vla, verify_previous
 from .diagnostics import failure
+from .gpu import GPU_SCHEMA, GPUUnavailable, acquire, policy_from, probe as probe_gpus, wait_for_held
 from .policy import collect as collect_policy
 from .preflight import check_resources, DEFAULTS as PREFLIGHT_DEFAULTS
 
@@ -31,6 +34,7 @@ CONFIG_SCHEMA = {"type": "object", "additionalProperties": False,
         **{k: {"type": "string", "minLength": 1} for k in ("template_bundle", "composer", "panel")},
         "agent_config_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
         "agent_policy": {"type": "object"},
+        "gpu": GPU_SCHEMA,
         'preflight': {'type': 'object', 'additionalProperties': False, 'properties': {
             'query_timeout_s': {'type': 'number', 'minimum': .1, 'maximum': 120},
             'min_gpu_free_mib': {'type': 'integer', 'minimum': 1, 'maximum': 1048576},
@@ -62,6 +66,8 @@ def inputs(config):
     if len(devices) != 1 or len(system["components"]) != 1:
         raise ValueError("Template must contain one native RoboCasa device")
     device = devices[0]
+    if config.get("gpu", {}).get("mode") == "hold" and device.get("vla_endpoint"):
+        raise ValueError("hold requires the image's local RLDX model")
     if read(bundle_dir / "system.lock.json") != bundle["system_plan"]["lock"]:
         raise ValueError("Template OS lock differs")
     if not re.fullmatch(r"sha256:[a-f0-9]{64}", device["image"]):
@@ -88,6 +94,11 @@ def inputs(config):
         raise ValueError("ICL release checksum manifest changed")
     paths = [bundle_dir / "bundle.json", bundle_dir / "system.lock.json", Path(config["composer"]),
              Path(config["panel"]), catalog_path, model_source]
+    probe = app.get("paths", {}).get("rollout_probe_spec")
+    if probe is not None:
+        if probe["mode"] != "file" or "--rollout-probe-spec" not in app["descriptor"]["command"]:
+            raise ValueError("Expected a locked rollout probe declaration passed to the application")
+        paths.append(Path(probe["path"]))
     connections = {}
     for alias, node in bundle["components"].items():
         desc = node["descriptor"]
@@ -114,7 +125,8 @@ def inputs(config):
     if gpu_binary.is_file():
         paths.append(gpu_binary)
     return {"bundle_fingerprint": bundle["fingerprint"], "inputs": {str(p): sha(p) for p in paths},
-        "experiment": experiment,
+        "experiment": experiment, **({"rollout_probe_spec": str(probe["path"])} if probe else {}),
+        **({"gpu_policy": policy_from(config)} if "gpu" in config else {}),
         'preflight_policy': preflight_policy,
         "agent_config_sha256": config["agent_config_sha256"], "cases": cases,
         "device": device, "context_alias": context_alias, "icl_revision": revision, "connections": connections,
@@ -128,6 +140,53 @@ class LocalExecutor:
         self.expected = inputs(config)
         self.output = Path(runtime["run_dir"]).resolve() if runtime.get("run_dir") else None
         self.hash_cache = {}
+        self.gpu_leases = ExitStack()
+        self.vla_service = ExitStack()
+        self.held_gpu = None
+        self.resident = None
+
+    def close(self):
+        try:
+            self.vla_service.close()
+        finally:
+            self.resident = None
+            self.gpu_leases.close()
+            self.held_gpu = None
+
+    @contextmanager
+    def execution_scope(self):
+        if self.expected.get("gpu_policy", {}).get("mode") != "hold":
+            yield
+            return
+        verify_previous(self.output, self.expected["device"])
+        try:
+            yield
+        finally:
+            self.close()
+
+    @contextmanager
+    def _gpu(self, lock_fd):
+        policy = self.expected.get("gpu_policy", {"mode": "fixed"})
+        mode = policy["mode"]
+        if mode == "fixed":
+            yield None, None
+        elif mode == "hold":
+            if self.held_gpu is None:
+                self.held_gpu = self.gpu_leases.enter_context(acquire(policy, self.expected["preflight_policy"]))
+                gpu, fd = self.held_gpu
+            else:
+                gpu, fd = self.held_gpu
+            if self.resident is not None and self.resident[1].poll() is not None:
+                self.vla_service.close()
+                self.resident = None
+            if self.resident is None:
+                gpu = wait_for_held(policy, self.expected["preflight_policy"], gpu["uuid"])
+                self.resident = self.vla_service.enter_context(run_vla(
+                    self.output, self.expected["device"], gpu, pass_fds=(lock_fd, fd)))
+            yield {"mode": mode, **gpu, "vla_endpoint": self.resident[0]}, fd
+        else:
+            with acquire(policy, self.expected["preflight_policy"]) as (gpu, fd):
+                yield {"mode": mode, **gpu}, fd
 
     @staticmethod
     def _directory(attempt):
@@ -139,9 +198,11 @@ class LocalExecutor:
     def _verify_scores(self):
         if self.output is None or not self.output.is_dir():
             return
-        for path in self.output.glob("attempts/*/audits/score-*.json"):
+        for path in (*self.output.glob("attempts/*/audits/score-*.json"),
+                     *self.output.glob("attempts/*/audits/probe-stop-*.json")):
             report = read(retained(self.output, path.relative_to(self.output)))
-            if path.name != "score-" + digest(report) + ".json":
+            kind = "probe-stop" if "probe_stop" in report else "score"
+            if path.name != kind + "-" + digest(report) + ".json":
                 raise ValueError("Score audit snapshot changed")
             source = Path(report["source_directory"])
             if not source.resolve().is_relative_to(path.parent.parent.resolve()):
@@ -180,11 +241,11 @@ class LocalExecutor:
         return {"run_id": attempt.run_id, "revision": attempt.revision, "attempt_id": attempt.attempt_id,
                 "task": attempt.task}
 
-    def _prepare(self, attempt):
+    def _prepare(self, attempt, gpu=None):
         local = self._local()
         root = self._directory(attempt)
-        root.mkdir(parents=True, exist_ok=False, mode=0o700)
-        durable(root / "launch.json", {**self._owner(attempt), "state": "preparing"})
+        if gpu is None:
+            self._mark_preparing(attempt, root)
         template = read(Path(self.config["template_bundle"]) / "bundle.json")
         pool = root / "resources"
         pool.mkdir()
@@ -198,29 +259,75 @@ class LocalExecutor:
                 durable(directory / "task.json", {k: attempt.task[k] for k in ("task_id", "seed")})
                 desc["paths"]["task"] = {"path": str(directory / "task.json"), "mode": "file"}
                 desc["outputs"]["task"] = "{self.paths.task}"
+            if gpu is not None and alias == template["system"]:
+                system_spec = read(Path(desc["paths"]["spec"]["path"]))
+                component = next(iter(system_spec["components"].values()))
+                component["config"].update(self._gpu_config(gpu))
+                durable(directory / "system.json", system_spec)
+                desc["paths"]["spec"] = {"path": str(directory / "system.json"), "mode": "file"}
             durable(directory / "resource.json", desc)
             components[alias] = {"resource": alias, "bindings": node["bindings"]}
         spec = root / "local.json"
         durable(spec, {"api": "metaos.local-harness/v1", "components": components})
         local["build"](spec, pool, root / "bundle")
         episode = read(root / "bundle/bundle.json")
-        if episode["system_plan"] != template["system_plan"]:
+        expected_plan = _copy(template["system_plan"])
+        actual_plan = _copy(episode["system_plan"])
+        if gpu is not None:
+            expected_plan.pop("fingerprint")
+            actual_plan.pop("fingerprint")
+            name, component = next(iter(expected_plan["lock"]["spec"]["components"].items()))
+            overrides = self._gpu_config(gpu)
+            component["config"].update(overrides)
+            for plan in (expected_plan, actual_plan):
+                record = plan["lock"]["components"][name]["plan"]
+                record["configuration_json"] = json.loads(record["configuration_json"])
+            expected_plan["lock"]["components"][name]["plan"]["configuration_json"].update(overrides)
+        if actual_plan != expected_plan:
             raise ValueError("Derived OS plan differs from the frozen template")
         for alias in template["components"]:
             expected, actual = _copy(template["inputs"][alias]), _copy(episode["inputs"][alias])
             if alias == self.expected["context_alias"]:
                 expected.pop("task", None)
                 actual.pop("task", None)
+            if gpu is not None and alias == template["system"]:
+                expected.pop("spec")
+                actual.pop("spec")
             if expected != actual:
                 raise ValueError("Episode inputs changed while deriving the task workspace")
-        durable(root / "episode.json", {**self._owner(attempt), "fingerprint": episode["fingerprint"]})
+        durable(root / "episode.json", {**self._owner(attempt), "fingerprint": episode["fingerprint"],
+            **({"gpu": gpu} if gpu is not None else {})})
         return local, episode
 
+    def _mark_preparing(self, attempt, root):
+        root.mkdir(parents=True, exist_ok=False, mode=0o700)
+        durable(root / "launch.json", {**self._owner(attempt), "state": "preparing"})
+
+    @staticmethod
+    def _gpu_config(gpu):
+        return {"gpu_device": gpu["gpu_index"], **({"vla_endpoint": gpu["vla_endpoint"]}
+                if "vla_endpoint" in gpu else {})}
+
     def execute(self, attempt, *, lock_fd, started):
+        if self.expected.get("gpu_policy", {}).get("mode", "fixed") != "fixed":
+            self._mark_preparing(attempt, self._directory(attempt))
+        try:
+            with self._gpu(lock_fd) as (gpu, gpu_fd):
+                return self._execute(attempt, lock_fd=lock_fd, started=started, gpu=gpu, gpu_fd=gpu_fd)
+        except GPUUnavailable as exc:
+            root = self._directory(attempt)
+            if read(root / "launch.json") != {**self._owner(attempt), "state": "preparing"}:
+                raise
+            durable(root / "launch.json", {**self._owner(attempt), "state": "not_launched",
+                "retryable": True, "diagnostic": from_exception(exc, stage="gpu.allocate",
+                    code="gpu_capacity_unavailable", category="infrastructure", retryable=True)})
+            return self.reconcile(attempt)
+
+    def _execute(self, attempt, *, lock_fd, started, gpu, gpu_fd):
         diagnostic_context = {"run_id": attempt.run_id, "revision": attempt.revision,
             "attempt_id": attempt.attempt_id, "case_id": attempt.case_id}
         try:
-            local, episode = self._prepare(attempt)
+            local, episode = self._prepare(attempt) if gpu is None else self._prepare(attempt, gpu=gpu)
         except Exception as exc:
             # No launcher may be started before the durable spawning boundary.
             if attempt.directory.is_dir() and (attempt.directory / "launch.json").is_file():
@@ -233,6 +340,13 @@ class LocalExecutor:
         root = self._directory(attempt)
         shutdown_budget = 5 + sum(local["cleanup_budget"](n["descriptor"])
             for n in episode["components"].values() if n["descriptor"]["kind"] != "asset")
+        if gpu is not None and gpu["mode"] == "auto":
+            preflight = self.expected["preflight_policy"]
+            available = probe_gpus(self.expected["gpu_policy"], preflight, preflight["query_timeout_s"])
+            if not any((row["uuid"], row["gpu_index"]) == (gpu["uuid"], gpu["gpu_index"]) for row in available):
+                raise GPUUnavailable("Selected GPU lost capacity before launch")
+        if gpu is not None and gpu["mode"] == "hold" and self.resident[1].poll() is not None:
+            raise GPUUnavailable("Resident RLDX exited before launch")
         durable(root / "launch.json", {**self._owner(attempt), "state": "spawning"})
         with (root / "launcher.log").open("w") as log:
             try:
@@ -241,7 +355,7 @@ class LocalExecutor:
                 child = subprocess.Popen([sys.executable, "-I", "-B", self.config["composer"], "run", str(root / "bundle"),
                     "--output", str(root / "run"), "--timeout", str(self.expected["policy"]["timeout_s"])],
                     stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                    start_new_session=True, pass_fds=(lock_fd,), env=env)
+                    start_new_session=True, pass_fds=(lock_fd,) if gpu_fd is None else (lock_fd, gpu_fd), env=env)
             except OSError as exc:
                 durable(root / "launch.json", {**self._owner(attempt), "state": "not_launched",
                     "error_type": type(exc).__name__, "retryable": exc.errno in {errno.EAGAIN, errno.ENOMEM},
@@ -333,8 +447,14 @@ class LocalExecutor:
                     try:
                         report = audit_score(result_path.parent, task, image=self.expected["device"]["image"],
                             agent_sha256=self.expected["agent_config_sha256"], icl=icl)
-                        score = ScoreEvidence(report["success"], snapshot(root / "audits", "score", {**owner, **report}))
-                        error, diagnostic_cleanup = diagnose(result_path=result_path)
+                        if (result_path.parent / "rollout-probe-stop.json").exists():
+                            report = audit_probe_stop(result_path.parent, report, self.expected.get("rollout_probe_spec"))
+                            evidence_path = snapshot(root / "audits", "probe-stop", {**owner, **report})
+                            error = ExecutionError("rollout_probe", "probe_abort", category="cancelled",
+                                evidence_path=evidence_path)
+                        else:
+                            score = ScoreEvidence(report["success"], snapshot(root / "audits", "score", {**owner, **report}))
+                            error, diagnostic_cleanup = diagnose(result_path=result_path)
                     except (OSError, ValueError, KeyError, TypeError) as exc:
                         error = ExecutionError("audit", "native_score_audit_failed", category="verification",
                             exception=type(exc).__name__)

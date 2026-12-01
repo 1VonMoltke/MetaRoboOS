@@ -18,6 +18,7 @@ from metaos_storage.guard import Guard
 from metaos_model_connection.config import validate as connection_config
 
 from .evidence import read
+from .gpu import GPU_QUERY, candidates
 from .policy import IDENTIFY_AGENT, validate_agent
 from .queries import Queries, QueryFailure
 
@@ -101,7 +102,13 @@ def check_resources(executor, local, bundle, output):
         loaded = validate_agent(json.loads(queries.run('native.policy', [app['paths']['python']['path'],
             '-I', '-B', '-c', IDENTIFY_AGENT, str(Path(source) / 'agent.json')], env, 120.)))
         require(loaded == executor.expected['experiment']['agent'], 'native_policy_mismatch')
-        return {'agent_policy_verified': True, 'harness_compatibility_verified': True}
+        verified = {'agent_policy_verified': True, 'harness_compatibility_verified': True}
+        probe = app['paths'].get('rollout_probe_spec')
+        if probe is not None:
+            verified['rollout_probe'] = json.loads(query('native.rollout_probe',
+                [app['paths']['python']['path'], '-I', '-B', '-m',
+                 'metaos_robocasa_harness.rollout_probe', probe['path']]))
+        return verified
 
     def storage():
         require(bool(storages), 'storage_declaration_missing')
@@ -135,6 +142,15 @@ def check_resources(executor, local, bundle, output):
         return {'image_verified': True, 'nvidia_runtime_registered': True}
 
     def gpu():
+        allocation = executor.expected.get("gpu_policy", {"mode": "fixed"})
+        if allocation["mode"] != "fixed":
+            raw = query("gpu.capacity", [policy["nvidia_smi"], *GPU_QUERY])
+            eligible = candidates(raw.decode(), allocation)
+            row = {"mode": allocation["mode"], "eligible": eligible,
+                   "min_free_mib": allocation["min_free_mib"], "reserved": False}
+            report["gpu_observation"] = row
+            deferred.append("gpu.allocation")
+            return {**row, "status": "deferred", "deferred": ["gpu.allocation"]}
         raw = query('gpu.capacity', [policy['nvidia_smi'], '--id=' + str(device['gpu_device']),
             '--query-gpu=index,uuid,memory.total,memory.free,utilization.gpu', '--format=csv,noheader,nounits'])
         rows = list(csv.reader(io.StringIO(raw.decode())))
@@ -177,7 +193,8 @@ def check_resources(executor, local, bundle, output):
                 result = json.loads(raw)
                 if result.get('status') != 'ready':
                     raise PreflightFailure(result.get('error') or error('model.connection', 'model_probe_failed'))
-        return {'status': 'deferred' if deferred else 'passed', 'deferred': list(deferred), 'inference_sent': False}
+        model_deferred = [item for item in deferred if item.startswith("model.")]
+        return {'status': 'deferred' if model_deferred else 'passed', 'deferred': model_deferred, 'inference_sent': False}
 
     try:
         check('preflight.native', native)

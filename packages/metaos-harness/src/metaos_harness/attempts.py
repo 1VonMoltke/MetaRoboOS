@@ -30,6 +30,14 @@ TRANSITIONS = {
 }
 
 
+def probe_aborted(attempt):
+    error = attempt["first_error"] or {}
+    return (attempt["phase"] == "finished" and attempt["cleanup"] == "confirmed"
+            and attempt["score"] is None and error.get("category") == "cancelled"
+            and error.get("stage") == "rollout_probe" and error.get("code") == "probe_abort"
+            and error.get("evidence") is not None)
+
+
 def _atomic(path, value):
     fd, temporary = tempfile.mkstemp(prefix=".write-", dir=path.parent)
     try:
@@ -466,6 +474,7 @@ class AttemptLedger:
             "cleanup_unconfirmed": [a["id"] for a in attempts if a["cleanup"] != "confirmed"],
             "unfinished": [a["id"] for a in unresolved], "attempts": attempts,
             "preflight_errors": self.preflight_errors()}
+        report["probe_aborted"] = sum(probe_aborted(attempt) for attempt in attempts)
         report['preflight_checks'] = [{'status': r.get('status', 'preflight_failed'),
             'cleanup_confirmed': r.get('cleanup_confirmed'),
             'evidence_sha256': (r.get('evidence') or {}).get('sha256')} for r in self._preflight_records()]

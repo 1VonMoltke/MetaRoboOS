@@ -43,6 +43,7 @@ ledger 独占文件锁贯穿调度生命周期；executor 应通过 `pass_fds=(l
 | `preflight(output)` | 检查运行条件，不创建 episode 资源；失败时不分配 attempt |
 | `execute(context, *, lock_fd, started)` | 每个 attempt 仅启动一次；launcher 继承锁；启动后立即 `started([资源身份])`，等待并按预算清理 |
 | `reconcile(context)` | 核对既有日志、评分及资源身份；不启动或重放旧动作；返回观察，不以缺少日志推断清理成功 |
+| 可选 `execution_scope()` | 返回上下文管理器。恢复对账后进入，可核对上次运行的跨 attempt 资源。资源在运行预检通过后按需启动，并在释放 campaign 锁前关闭。 |
 
 `AttemptContext` 带不可变 run/revision/attempt/case 身份、ordinal、任务、attempt 目录、phase 和已记录资源。修改其任务副本不会改变 ledger。`execute` 必须在返回/抛出中断前完成其拥有资源的有界清理；强杀不能冒充清理成功。新资源只能写入自己 attempt 目录，不能使用父运行的可变 summary 作为评分来源。
 

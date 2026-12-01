@@ -129,3 +129,7 @@ RoboCasa 原生初始化超时、Docker 启动对账及容器删除后的日志�
 - `env` 仅列要传入的变量名；新启动的进程不会自动获得任意父环境变量。已有远程 API 通常作为 asset 输出公开端点，本地 service 则由 runner 拥有其生命周期。
 
 预期布局：assembly/resources 和内层 harness 属于锁定输入；episode-bundle/campaign-N 保存构建；runs 下每次实验使用新目录。日志放 Bundle 外，避免自身运行改变被锁定的资产树。
+
+RoboCasa 可通过 `--rollout-probe-spec` 在本地应用中打开独立的 rollout 预测 Harness provider。示例选择观察模式，明确改为 `early-stop` 可触发原生结束。修改后重建 Bundle。[安装与模式](../../../../docs/robocasa-rollout-probe.md)
+
+构建 RoboCasa campaign 时可选 `--gpu-mode hold` 在任务间维持 RLDX-1 常驻显存，或选 `--gpu-mode auto` 在各次尝试前重新选卡。两种模式都支持候选卡名单和显存门槛。选卡策略写入 campaign 锁。[GPU 分配](../../../../docs/robocasa-campaign.md#gpu-分配模式)

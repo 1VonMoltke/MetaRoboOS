@@ -39,6 +39,11 @@ class Executor:
         root.mkdir(parents=True, exist_ok=True)
         cleanup = root / "cleanup.json"
         cleanup.write_text(json.dumps({"fixture": True, "attempt_id": context.attempt_id, "closed": True}))
+        if outcome in {"probe_abort", "probe_abort_blocked"}:
+            evidence = root / "probe.json"
+            evidence.write_text(json.dumps({"reason": "probe_abort"}))
+            return AttemptObservation(cleanup=CleanupEvidence(outcome == "probe_abort", cleanup),
+                error=ExecutionError("rollout_probe", "probe_abort", category="cancelled", evidence_path=evidence))
         if outcome in {"infra", "agent", "implementation", "verification"}:
             category = "infrastructure" if outcome == "infra" else outcome
             return AttemptObservation(cleanup=CleanupEvidence(True, cleanup), error=ExecutionError(
@@ -95,6 +100,21 @@ class CampaignTests(unittest.TestCase):
                     break
                 row = ledger.transition(row["id"], next_phase)
             return row
+
+    def test_probe_abort_is_unscored_and_advances_only_after_cleanup(self):
+        self.executor.outcomes = ["probe_abort", "success"]
+        result = self.runner().run()
+        self.assertEqual((result["status"], result["scored"], result["probe_aborted"]), ("completed", 1, 1))
+        self.assertEqual(result["task_failure"], 0)
+        self.assertEqual(len(self.executor.executed), 2)
+        self.assertEqual(self.runner().run(resume=True)["probe_aborted"], 1)
+        self.assertEqual(len(self.executor.executed), 2)
+
+    def test_unconfirmed_probe_stop_blocks_campaign(self):
+        self.executor.outcomes = ["probe_abort_blocked", "success"]
+        result = self.runner().run()
+        self.assertEqual((result["status"], result["scored"], result["probe_aborted"]), ("blocked", 0, 0))
+        self.assertEqual(len(self.executor.executed), 1)
 
     def test_native_failures_are_scored_and_never_retried(self):
         self.config["infra_retries"] = 3

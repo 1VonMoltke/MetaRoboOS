@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=67", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "metaos-robocasa-rollout-probe"
+version = "0.1.0"
+description = "Optional CPU rollout failure predictor for RoboCasa"
+requires-python = ">=3.11,<3.13"
+dependencies = ["metaos-harness==0.1.0", "numpy>=1.24,<3"]
+
+[project.entry-points."metaos.harness.components"]
+"rollout_probe.robocasa_gru" = "metaos_robocasa_rollout_probe:provider"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+metaos_robocasa_rollout_probe = ["checkpoints/*.npz"]
